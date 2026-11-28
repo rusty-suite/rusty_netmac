@@ -1,0 +1,81 @@
+# Rusty NetMac - Italiano (Svizzera)
+lang_name = "Italiano (Svizzera)"
+
+[app]
+description = "Mappare la rete locale tramite gli indirizzi MAC"
+
+[nav]
+map = "Mappa"
+devices = "Dispositivi"
+export = "Esportazione"
+
+[toolbar]
+scan = "Analizza la rete"
+rescan = "Analizza di nuovo"
+
+[scan]
+starting = "Preparazione dell'analisi..."
+probing = "Verifica degli indirizzi: {done} / {total}"
+naming = "Ricerca dei nomi..."
+not_yet = "Nessuna analisi per ora"
+not_yet_text = "Analizza la rete per trovare i dispositivi collegati. Non servono diritti di amministratore; l'analisi richiede circa un minuto."
+
+[map]
+summary = "{count} dispositivo/i su {network} ({interface}), {when}"
+legend = "Linea continua: collegamento noto. Tratteggio: collegamento probabile (gli switch non gestiti e il Wi-Fi non sono visibili dalla rete). Un tipo seguito da « ? » è dedotto."
+internet = "Internet"
+network_gear = "Apparati di rete"
+wifi = "Wi-Fi (probabile)"
+undetermined = "Cavo o Wi-Fi (indeterminato)"
+
+[kind]
+router = "Router / gateway"
+this_computer = "Questo computer"
+computer = "Computer"
+phone = "Telefono o tablet"
+printer = "Stampante"
+nas = "Archiviazione di rete (NAS)"
+camera = "Telecamera"
+media = "TV / audio"
+iot = "Oggetto connesso"
+network_gear = "Access point / switch"
+unknown = "Dispositivo sconosciuto"
+
+[devices]
+intro = "Ogni dispositivo che ha risposto sulla rete locale, con il produttore (registro IEEE) e il tipo dedotto."
+col_ip = "Indirizzo IP"
+col_mac = "Indirizzo MAC"
+col_vendor = "Produttore"
+col_name = "Nome"
+col_type = "Tipo"
+col_ports = "Porte aperte"
+random_mac = "indirizzo casuale"
+no_vendor = "Produttore sconosciuto"
+probable = "{kind} (probabile)"
+no_ports = "Nessuna porta comune aperta"
+ports = "Porte aperte: {list}"
+limits = "Gli switch non gestiti non hanno indirizzo e non possono essere rilevati: i dispositivi collegati dietro appaiono « indeterminati ». I telefoni usano spesso un indirizzo MAC casuale per la privacy: il loro produttore è quindi sconosciuto."
+
+[export]
+intro = "Salva la mappa per condividerla o stamparla, oppure l'elenco completo dei dispositivi."
+title = "Mappa della rete locale"
+save = "Salva"
+png = "Immagine (PNG)"
+png_help = "Da inserire in un documento o inviare per e-mail."
+pdf = "PDF"
+pdf_help = "Da stampare o archiviare."
+svg = "Disegno vettoriale (SVG)"
+svg_help = "Modificabile in un programma di disegno, nitido a ogni dimensione."
+markdown = "Rapporto (Markdown)"
+markdown_help = "Tabella dei dispositivi e schema, leggibili su GitHub, GitLab o in un wiki."
+json = "Dati (JSON)"
+json_help = "Elenco completo per un altro strumento."
+col_certainty = "Certezza"
+probable = "probabile"
+certain = "certo"
+saved = "Esportazione salvata"
+failed = "Esportazione non riuscita"
+
+[error]
+no_network = "Nessuna connessione di rete attiva"
+no_network_text = "Collega il computer a una rete (cavo o Wi-Fi), poi rilancia l'analisi."
