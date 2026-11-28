@@ -1,0 +1,232 @@
+//! Exports : schéma SVG (source unique), PNG et PDF rendus depuis ce SVG, et rapport
+//! Markdown (tableau des appareils + schéma Mermaid lisible sur GitHub ou GitLab).
+//!
+//! Les exports utilisent une palette claire, faite pour l'impression ; la police Inter
+//! est intégrée pour un rendu identique sur toutes les machines.
+
+use crate::device::Kind;
+use crate::job::ScanResult;
+use crate::topology::{Layout, Role, NODE_H, NODE_W};
+use std::sync::Arc;
+
+const FONT_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const FONT_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Couleur d'accent par type (bord gauche du cadre).
+fn accent(kind: Option<Kind>) -> &'static str {
+    match kind {
+        Some(Kind::Router) => "#F97316",
+        Some(Kind::ThisComputer) => "#14B8A6",
+        Some(Kind::NetworkGear) => "#38BDF8",
+        Some(Kind::Phone) | Some(Kind::Iot) => "#A78BFA",
+        Some(Kind::Unknown) => "#94A3B8",
+        Some(_) => "#22C55E",
+        None => "#64748B",
+    }
+}
+
+/// Coupe un texte trop long pour le cadre (environ 7 px par caractère à 13 px).
+fn fit(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max_chars - 1).collect::<String>())
+    }
+}
+
+pub fn svg(layout: &Layout, title: &str, subtitle: &str) -> String {
+    let head = 56.0;
+    let (w, h) = (layout.width, layout.height + head);
+    let mut s = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"Inter\">\n\
+         <rect width=\"100%\" height=\"100%\" fill=\"#FFFFFF\"/>\n\
+         <text x=\"24\" y=\"30\" font-size=\"18\" font-weight=\"600\" fill=\"#0F172A\">{}</text>\n\
+         <text x=\"24\" y=\"48\" font-size=\"12\" fill=\"#475569\">{}</text>\n<g transform=\"translate(0 {head})\">\n",
+        xml(title),
+        xml(subtitle)
+    );
+    for e in &layout.edges {
+        let pts = crate::topology::route(&layout.nodes[e.from], &layout.nodes[e.to]);
+        let d: Vec<String> = pts.iter().enumerate().map(|(i, (x, y))| format!("{}{x} {y}", if i == 0 { "M" } else { "L" })).collect();
+        let dash = if e.probable { " stroke-dasharray=\"6 5\"" } else { "" };
+        s.push_str(&format!(
+            "<path d=\"{}\" fill=\"none\" stroke=\"#94A3B8\" stroke-width=\"1.5\"{dash}/>\n",
+            d.join(" ")
+        ));
+    }
+    for n in &layout.nodes {
+        let (fill, stroke) = match n.role {
+            Role::Group => ("#F8FAFC", "#CBD5E1"),
+            _ => ("#FFFFFF", "#CBD5E1"),
+        };
+        let dash = if n.role == Role::Group { " stroke-dasharray=\"4 4\"" } else { "" };
+        s.push_str(&format!(
+            "<rect x=\"{}\" y=\"{}\" width=\"{NODE_W}\" height=\"{NODE_H}\" rx=\"8\" fill=\"{fill}\" stroke=\"{stroke}\"{dash}/>\n",
+            n.x, n.y
+        ));
+        if n.role != Role::Group {
+            s.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"4\" height=\"{NODE_H}\" rx=\"2\" fill=\"{}\"/>\n", n.x, n.y, accent(n.kind)));
+        }
+        let ty = if n.subtitle.is_empty() { n.y + NODE_H / 2.0 + 5.0 } else { n.y + 22.0 };
+        s.push_str(&format!(
+            "<text x=\"{}\" y=\"{ty}\" font-size=\"13\" font-weight=\"600\" fill=\"#0F172A\">{}</text>\n",
+            n.x + 14.0,
+            xml(&fit(&n.title, 26))
+        ));
+        if !n.subtitle.is_empty() {
+            s.push_str(&format!(
+                "<text x=\"{}\" y=\"{}\" font-size=\"11\" fill=\"#475569\">{}</text>\n",
+                n.x + 14.0,
+                n.y + 40.0,
+                xml(&fit(&n.subtitle, 32))
+            ));
+        }
+    }
+    s.push_str("</g>\n</svg>\n");
+    s
+}
+
+// resvg et svg2pdf embarquent chacun leur `usvg` : l'arbre est construit avec celui du
+// moteur qui le rend, par la même macro.
+macro_rules! parse_svg {
+    ($usvg:path, $svg:expr) => {{
+        use $usvg as u;
+        let mut opt = u::Options::default();
+        let db = Arc::make_mut(&mut opt.fontdb);
+        db.load_font_data(FONT_REGULAR.to_vec());
+        db.load_font_data(FONT_SEMIBOLD.to_vec());
+        u::Tree::from_str($svg, &opt).map_err(|e| e.to_string())
+    }};
+}
+
+fn tree(svg: &str) -> Result<resvg::usvg::Tree, String> {
+    parse_svg!(resvg::usvg, svg)
+}
+
+/// PNG en double résolution (net à l'écran comme à l'impression).
+pub fn png(svg: &str) -> Result<Vec<u8>, String> {
+    let tree = tree(svg)?;
+    let size = tree.size();
+    let scale = 2.0;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new((size.width() * scale) as u32, (size.height() * scale) as u32).ok_or("taille")?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    pixmap.encode_png().map_err(|e| e.to_string())
+}
+
+pub fn pdf(svg: &str) -> Result<Vec<u8>, String> {
+    let tree: svg2pdf::usvg::Tree = parse_svg!(svg2pdf::usvg, svg)?;
+    svg2pdf::to_pdf(&tree, svg2pdf::ConversionOptions::default(), svg2pdf::PageOptions::default()).map_err(|e| format!("{e:?}"))
+}
+
+/// Libellés traduits pour le rapport Markdown.
+pub struct MdLabels<'a> {
+    pub title: &'a str,
+    pub summary: String,
+    pub cols: [&'a str; 7],
+    pub kind: &'a dyn Fn(Kind) -> String,
+    pub probable: &'a str,
+    pub certain: &'a str,
+    pub note: &'a str,
+}
+
+pub fn markdown(result: &ScanResult, layout: &Layout, l: &MdLabels) -> String {
+    let mut md = format!("# {}\n\n{}\n\n", l.title, l.summary);
+    md.push_str(&format!("| {} |\n|{}\n", l.cols.join(" | "), "---|".repeat(l.cols.len())));
+    for d in &result.devices {
+        let ports = d.ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+        md.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} |\n",
+            d.ip,
+            d.mac,
+            cell(d.vendor.as_deref()),
+            cell(d.name.as_deref()),
+            (l.kind)(d.kind),
+            if d.certain { l.certain } else { l.probable },
+            ports
+        ));
+    }
+    md.push_str("\n```mermaid\nflowchart TD\n");
+    for (i, n) in layout.nodes.iter().enumerate() {
+        let label = if n.subtitle.is_empty() { n.title.clone() } else { format!("{}<br/>{}", n.title, n.subtitle) };
+        md.push_str(&format!("  n{i}[\"{}\"]\n", label.replace('"', "'")));
+    }
+    for e in &layout.edges {
+        let arrow = if e.probable { "-.->" } else { "-->" };
+        md.push_str(&format!("  n{} {arrow} n{}\n", e.from, e.to));
+    }
+    md.push_str("```\n\n");
+    md.push_str(&format!("> {}\n", l.note));
+    md
+}
+
+fn cell(v: Option<&str>) -> String {
+    v.unwrap_or("").replace('|', "/")
+}
+
+/// Liste JSON complète (réseau + appareils), pour un autre outil.
+pub fn json(result: &ScanResult) -> String {
+    serde_json::to_string_pretty(result).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::Device;
+    use crate::topology::{layout, Labels};
+
+    fn sample() -> (ScanResult, Layout) {
+        use crate::device::classify;
+        use crate::mac::Mac;
+        let mk = |ip: &str, mac: &str, gw: bool, me: bool| {
+            let mac = Mac::parse(mac).unwrap();
+            let (kind, certain, link) = classify(&mac, None, &Default::default(), gw, me);
+            Device { ip: ip.parse().unwrap(), mac, vendor: Some("Maker <&> Co".into()), name: None, ports: [80u16].into_iter().collect(), kind, certain, link }
+        };
+        let devices = vec![mk("192.168.1.1", "00:11:22:33:44:01", true, false), mk("192.168.1.30", "DA:11:22:33:44:03", false, false)];
+        let net = crate::scan::LocalNet { interface: "eth0".into(), address: "192.168.1.20".parse().unwrap(), prefix: 24, mac: None, gateway: None, gateway_mac: None };
+        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", kind: &|k| format!("{k:?}") };
+        let lay = layout(&devices, &labels);
+        (ScanResult { net, devices, when: "2026-11-28 12:00".into() }, lay)
+    }
+
+    #[test]
+    fn svg_is_valid_and_escaped() {
+        let (_, lay) = sample();
+        let s = svg(&lay, "Réseau <test>", "sous-titre");
+        assert!(s.contains("Réseau &lt;test&gt;"));
+        assert!(s.contains("stroke-dasharray"));
+        assert!(tree(&s).is_ok());
+    }
+
+    #[test]
+    fn png_and_pdf_render() {
+        let (_, lay) = sample();
+        let s = svg(&lay, "Réseau", "");
+        let p = png(&s).unwrap();
+        assert_eq!(&p[1..4], b"PNG");
+        let d = pdf(&s).unwrap();
+        assert!(d.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn markdown_has_table_and_mermaid() {
+        let (r, lay) = sample();
+        let l = MdLabels {
+            title: "Réseau",
+            summary: "2 appareils".into(),
+            cols: ["IP", "MAC", "Fabricant", "Nom", "Type", "Certitude", "Ports"],
+            kind: &|k| format!("{k:?}"),
+            probable: "probable",
+            certain: "sûr",
+            note: "note",
+        };
+        let md = markdown(&r, &lay, &l);
+        assert!(md.contains("| 192.168.1.1 | 00:11:22:33:44:01 |"));
+        assert!(md.contains("```mermaid"));
+        assert!(md.contains("-.->"));
+    }
+}

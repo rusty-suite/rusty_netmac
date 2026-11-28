@@ -1,0 +1,81 @@
+# Rusty NetMac - Deutsch (Deutschland)
+lang_name = "Deutsch (Deutschland)"
+
+[app]
+description = "Das lokale Netzwerk anhand der MAC-Adressen kartieren"
+
+[nav]
+map = "Karte"
+devices = "Geräte"
+export = "Export"
+
+[toolbar]
+scan = "Netzwerk analysieren"
+rescan = "Erneut analysieren"
+
+[scan]
+starting = "Analyse wird vorbereitet..."
+probing = "Adressen werden geprüft: {done} / {total}"
+naming = "Namen werden gesucht..."
+not_yet = "Noch keine Analyse"
+not_yet_text = "Analysieren Sie das Netzwerk, um die verbundenen Geräte zu finden. Administratorrechte sind nicht nötig; die Analyse dauert etwa eine Minute."
+
+[map]
+summary = "{count} Gerät(e) in {network} ({interface}), {when}"
+legend = "Durchgezogene Linie: bekannte Verbindung. Gestrichelt: wahrscheinliche Verbindung (nicht verwaltete Switches und WLAN sind vom Netzwerk aus nicht sichtbar). Ein Typ mit « ? » ist abgeleitet."
+internet = "Internet"
+network_gear = "Netzwerkgeräte"
+wifi = "WLAN (wahrscheinlich)"
+undetermined = "Kabel oder WLAN (unbestimmt)"
+
+[kind]
+router = "Router / Gateway"
+this_computer = "Dieser Computer"
+computer = "Computer"
+phone = "Telefon oder Tablet"
+printer = "Drucker"
+nas = "Netzwerkspeicher (NAS)"
+camera = "Kamera"
+media = "TV / Audio"
+iot = "Vernetztes Gerät"
+network_gear = "Access Point / Switch"
+unknown = "Unbekanntes Gerät"
+
+[devices]
+intro = "Jedes Gerät, das im lokalen Netzwerk geantwortet hat, mit Hersteller (IEEE-Register) und abgeleitetem Typ."
+col_ip = "IP-Adresse"
+col_mac = "MAC-Adresse"
+col_vendor = "Hersteller"
+col_name = "Name"
+col_type = "Typ"
+col_ports = "Offene Ports"
+random_mac = "zufällige Adresse"
+no_vendor = "Unbekannter Hersteller"
+probable = "{kind} (wahrscheinlich)"
+no_ports = "Kein üblicher Port offen"
+ports = "Offene Ports: {list}"
+limits = "Nicht verwaltete Switches haben keine Adresse und können nicht erkannt werden: Geräte dahinter erscheinen als « unbestimmt ». Telefone verwenden zum Schutz der Privatsphäre oft eine zufällige MAC-Adresse; ihr Hersteller ist dann unbekannt."
+
+[export]
+intro = "Speichern Sie die Karte zum Teilen oder Drucken, oder die vollständige Geräteliste."
+title = "Karte des lokalen Netzwerks"
+save = "Speichern"
+png = "Bild (PNG)"
+png_help = "Zum Einfügen in ein Dokument oder zum Versand per E-Mail."
+pdf = "PDF"
+pdf_help = "Zum Drucken oder Archivieren."
+svg = "Vektorzeichnung (SVG)"
+svg_help = "In einem Zeichenprogramm bearbeitbar, in jeder Grösse scharf."
+markdown = "Bericht (Markdown)"
+markdown_help = "Gerätetabelle und Diagramm, lesbar auf GitHub, GitLab oder in einem Wiki."
+json = "Daten (JSON)"
+json_help = "Vollständige Liste für ein anderes Werkzeug."
+col_certainty = "Sicherheit"
+probable = "wahrscheinlich"
+certain = "sicher"
+saved = "Export gespeichert"
+failed = "Export fehlgeschlagen"
+
+[error]
+no_network = "Keine aktive Netzwerkverbindung"
+no_network_text = "Verbinden Sie den Computer mit einem Netzwerk (Kabel oder WLAN) und starten Sie die Analyse erneut."

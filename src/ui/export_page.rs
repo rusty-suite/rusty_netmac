@@ -1,0 +1,99 @@
+//! Export du schéma (PNG, PDF, SVG) et du rapport (Markdown, JSON).
+
+use super::state_banners;
+use crate::app::App;
+use crate::export::{self, MdLabels};
+use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Png,
+    Pdf,
+    Svg,
+    Markdown,
+    Json,
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if state_banners(app, ui) {
+        return;
+    }
+    let lang = app.lang.clone();
+    ui.label(Text::Caption.rich(lang.t("export.intro")).color(tk::TEXT_SECONDARY));
+    let mut choice = None;
+    ui_kit::card(ui, |ui| {
+        for (kind, key, help) in [
+            (Kind::Png, "export.png", "export.png_help"),
+            (Kind::Pdf, "export.pdf", "export.pdf_help"),
+            (Kind::Svg, "export.svg", "export.svg_help"),
+            (Kind::Markdown, "export.markdown", "export.markdown_help"),
+            (Kind::Json, "export.json", "export.json_help"),
+        ] {
+            ui_kit::setting_row(ui, &lang.t(key), Some(&lang.t(help)), |ui| {
+                if ui_kit::button(ui, &lang.t("export.save"), ButtonKind::Secondary).clicked() {
+                    choice = Some(kind);
+                }
+            });
+        }
+    });
+    if let Some(kind) = choice {
+        save(app, kind);
+    }
+}
+
+fn save(app: &mut App, kind: Kind) {
+    let Some(result) = app.result.clone() else { return };
+    let lang = app.lang.clone();
+    let layout = app.layout();
+    let title = lang.t("export.title");
+    let subtitle = lang.tf(
+        "map.summary",
+        &[
+            ("count", &result.devices.len().to_string()),
+            ("network", &format!("{}/{}", result.net.address, result.net.prefix)),
+            ("interface", &result.net.interface),
+            ("when", &result.when),
+        ],
+    );
+    let svg = export::svg(&layout, &title, &subtitle);
+    let kind_label = |k: crate::device::Kind| lang.t(k.key());
+    let (ext, data): (&str, Result<Vec<u8>, String>) = match kind {
+        Kind::Png => ("png", export::png(&svg)),
+        Kind::Pdf => ("pdf", export::pdf(&svg)),
+        Kind::Svg => ("svg", Ok(svg.into_bytes())),
+        Kind::Json => ("json", Ok(export::json(&result).into_bytes())),
+        Kind::Markdown => {
+            let labels = MdLabels {
+                title: &title,
+                summary: subtitle.clone(),
+                cols: [
+                    &lang.t("devices.col_ip"),
+                    &lang.t("devices.col_mac"),
+                    &lang.t("devices.col_vendor"),
+                    &lang.t("devices.col_name"),
+                    &lang.t("devices.col_type"),
+                    &lang.t("export.col_certainty"),
+                    &lang.t("devices.col_ports"),
+                ],
+                kind: &kind_label,
+                probable: &lang.t("export.probable"),
+                certain: &lang.t("export.certain"),
+                note: &lang.t("devices.limits"),
+            };
+            ("md", Ok(export::markdown(&result, &layout, &labels).into_bytes()))
+        }
+    };
+    let data = match data {
+        Ok(d) => d,
+        Err(e) => {
+            app.toasts.push(Tone::Error, lang.t("export.failed"), e);
+            return;
+        }
+    };
+    let name = format!("rusty_netmac-{}.{ext}", result.when.replace([' ', ':'], "-"));
+    let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).save_file() else { return };
+    match std::fs::write(&path, data) {
+        Ok(()) => app.toasts.push(Tone::Success, lang.t("export.saved"), path.display().to_string()),
+        Err(e) => app.toasts.push(Tone::Error, lang.t("export.failed"), e.to_string()),
+    };
+}
