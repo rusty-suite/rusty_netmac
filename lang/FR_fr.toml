@@ -1,0 +1,81 @@
+# Rusty NetMac - Français (France)
+lang_name = "Français (France)"
+
+[app]
+description = "Cartographier le réseau local par adresses MAC"
+
+[nav]
+map = "Carte"
+devices = "Appareils"
+export = "Export"
+
+[toolbar]
+scan = "Analyser le réseau"
+rescan = "Analyser à nouveau"
+
+[scan]
+starting = "Préparation de l'analyse..."
+probing = "Vérification des adresses : {done} / {total}"
+naming = "Recherche des noms..."
+not_yet = "Aucune analyse pour l'instant"
+not_yet_text = "Analysez le réseau pour trouver les appareils qui y sont connectés. Aucun droit administrateur n'est nécessaire ; l'analyse prend environ une minute."
+
+[map]
+summary = "{count} appareil(s) sur {network} ({interface}), {when}"
+legend = "Trait plein : lien connu. Pointillés : lien probable (les switchs non administrables et le Wi-Fi ne se voient pas depuis le réseau). Un type suivi de « ? » est déduit."
+internet = "Internet"
+network_gear = "Équipements réseau"
+wifi = "Wi-Fi (probable)"
+undetermined = "Filaire ou Wi-Fi (indéterminé)"
+
+[kind]
+router = "Routeur / passerelle"
+this_computer = "Cet ordinateur"
+computer = "Ordinateur"
+phone = "Téléphone ou tablette"
+printer = "Imprimante"
+nas = "Stockage réseau (NAS)"
+camera = "Caméra"
+media = "TV / audio"
+iot = "Objet connecté"
+network_gear = "Point d'accès / switch"
+unknown = "Appareil inconnu"
+
+[devices]
+intro = "Chaque appareil qui a répondu sur le réseau local, avec son fabricant (registre IEEE) et son type déduit."
+col_ip = "Adresse IP"
+col_mac = "Adresse MAC"
+col_vendor = "Fabricant"
+col_name = "Nom"
+col_type = "Type"
+col_ports = "Ports ouverts"
+random_mac = "adresse aléatoire"
+no_vendor = "Fabricant inconnu"
+probable = "{kind} (probable)"
+no_ports = "Aucun port courant ouvert"
+ports = "Ports ouverts : {list}"
+limits = "Les switchs non administrables n'ont pas d'adresse et ne peuvent pas être détectés : les appareils situés derrière apparaissent « indéterminés ». Les téléphones utilisent souvent une adresse MAC aléatoire par confidentialité : leur fabricant est alors inconnu."
+
+[export]
+intro = "Enregistrez la carte pour la partager ou l'imprimer, ou la liste complète des appareils."
+title = "Carte du réseau local"
+save = "Enregistrer"
+png = "Image (PNG)"
+png_help = "À insérer dans un document ou à envoyer par e-mail."
+pdf = "PDF"
+pdf_help = "À imprimer ou à archiver."
+svg = "Dessin vectoriel (SVG)"
+svg_help = "Modifiable dans un logiciel de dessin, net à toutes les tailles."
+markdown = "Rapport (Markdown)"
+markdown_help = "Tableau des appareils et schéma, lisibles sur GitHub, GitLab ou dans un wiki."
+json = "Données (JSON)"
+json_help = "Liste complète pour un autre outil."
+col_certainty = "Certitude"
+probable = "probable"
+certain = "sûr"
+saved = "Export enregistré"
+failed = "Export impossible"
+
+[error]
+no_network = "Aucune connexion réseau active"
+no_network_text = "Connectez l'ordinateur à un réseau (câble ou Wi-Fi), puis relancez l'analyse."

@@ -1,0 +1,339 @@
+//! État de Rusty NetMac, balayage en arrière-plan et châssis de la charte.
+
+use crate::job::{self, Event, ScanResult};
+use crate::lang::{self, Lang};
+use crate::scan::Progress;
+use crate::topology::{self, Labels, Layout};
+use rusty_core::settings::CommonSettings;
+use rusty_core::update::{self, Release};
+use rusty_ui::rusty_logo::{Logo, LogoAnim};
+use rusty_ui::{self as ui_kit, Tone};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_ID: &str = "rusty_netmac";
+pub const APP_NAME: &str = "Rusty NetMac";
+pub const LICENSE: &str = env!("CARGO_PKG_LICENSE");
+pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+pub const AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
+
+pub fn user_agent() -> String {
+    format!("{APP_ID}/{VERSION}")
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub common: CommonSettings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Map,
+    Devices,
+    Export,
+}
+
+pub const SECTIONS: [(Section, &str, &str); 3] = [
+    (Section::Map, "nav.map", ui_kit::icons::TOPOLOGY),
+    (Section::Devices, "nav.devices", ui_kit::icons::NETWORK),
+    (Section::Export, "nav.export", ui_kit::icons::DOWNLOAD),
+];
+
+pub struct App {
+    pub lang: Lang,
+    pub work_dir: PathBuf,
+    pub settings: Settings,
+    pub logo: Logo,
+    pub toasts: ui_kit::Toasts,
+    pub zones: ui_kit::Zones,
+    pub show_language: bool,
+    pub show_about: bool,
+    pub show_update: bool,
+    pub online: Option<bool>,
+    net_rx: Option<Receiver<bool>>,
+    lang_rx: Option<Receiver<Result<usize, String>>>,
+    pub update: Option<Release>,
+    update_rx: Option<Receiver<Result<Option<Release>, String>>>,
+    pub install_rx: Option<Receiver<Result<(), String>>>,
+    args_rx: Receiver<Vec<String>>,
+
+    pub section: Section,
+    pub result: Option<ScanResult>,
+    pub error: Option<&'static str>,
+    pub progress: Option<Progress>,
+    scan_rx: Option<Receiver<Event>>,
+}
+
+impl App {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        lang: Lang,
+        work_dir: PathBuf,
+        settings: Settings,
+        args_rx: Receiver<Vec<String>>,
+        rolled_back: Option<String>,
+    ) -> Self {
+        ui_kit::install(&cc.egui_ctx);
+        let tr = lang.clone();
+        ui_kit::set_texts(&cc.egui_ctx, ui_kit::KitTexts::from_lookup(|k| tr.t(k)));
+        let mut logo = Logo::new(LogoAnim::Scan);
+        logo.play_launch(0.0);
+        let mut app = Self {
+            lang,
+            work_dir,
+            settings,
+            logo,
+            toasts: ui_kit::Toasts::default(),
+            zones: ui_kit::Zones::default(),
+            show_language: false,
+            show_about: false,
+            show_update: false,
+            online: None,
+            net_rx: Some(rusty_core::net::check_in_background(user_agent())),
+            lang_rx: None,
+            update: None,
+            update_rx: None,
+            install_rx: None,
+            args_rx,
+            section: Section::Map,
+            result: None,
+            error: None,
+            progress: None,
+            scan_rx: None,
+        };
+        if let Some(v) = rolled_back {
+            let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
+            app.toasts.push(Tone::Warning, app.lang.t("kit.update_restored"), text);
+        }
+        app
+    }
+
+    pub fn scanning(&self) -> bool {
+        self.scan_rx.is_some()
+    }
+
+    pub fn start_scan(&mut self, now: f64) {
+        if self.scanning() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || job::run(tx));
+        self.scan_rx = Some(rx);
+        self.error = None;
+        self.progress = None;
+        self.logo.start(now);
+    }
+
+    /// Schéma du dernier balayage, libellés dans la langue active.
+    pub fn layout(&self) -> Layout {
+        let devices = self.result.as_ref().map(|r| r.devices.as_slice()).unwrap_or(&[]);
+        let lang = &self.lang;
+        let kind = |k: crate::device::Kind| lang.t(k.key());
+        topology::layout(
+            devices,
+            &Labels {
+                internet: &lang.t("map.internet"),
+                network_gear: &lang.t("map.network_gear"),
+                wifi: &lang.t("map.wifi"),
+                undetermined: &lang.t("map.undetermined"),
+                kind: &kind,
+            },
+        )
+    }
+
+    pub fn save_settings(&self) {
+        if let Err(e) = rusty_core::settings::save(&self.work_dir, &self.settings) {
+            log::warn!("Réglages non enregistrés : {e}");
+        }
+    }
+
+    pub fn reload_language(&mut self, ctx: &egui::Context) {
+        self.lang = lang::load(&self.work_dir, &self.settings.common.language);
+        let tr = self.lang.clone();
+        ui_kit::set_texts(ctx, ui_kit::KitTexts::from_lookup(|k| tr.t(k)));
+    }
+
+    fn poll_scan(&mut self, now: f64) {
+        let events: Vec<Event> = self.scan_rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        for ev in events {
+            match ev {
+                Event::Progress(p) => self.progress = Some(p),
+                Event::Done(r) => {
+                    self.scan_rx = None;
+                    self.progress = None;
+                    match r {
+                        Ok(result) => {
+                            self.logo.finish(true, now);
+                            self.result = Some(result);
+                        }
+                        Err(key) => {
+                            self.logo.finish(false, now);
+                            self.error = Some(key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn poll_kit(&mut self, ctx: &egui::Context) {
+        if let Some(online) = self.net_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.net_rx = None;
+            self.online = Some(online);
+            if online {
+                let (dir, ua) = (self.work_dir.clone(), user_agent());
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(rusty_core::lang::refresh_remote(APP_ID, lang::PACKS, &dir, &ua));
+                });
+                self.lang_rx = Some(rx);
+                if self.settings.common.check_updates {
+                    let (tx, rx) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(update::check(APP_ID, APP_ID, VERSION, &user_agent()).map_err(|e| e.to_string()));
+                    });
+                    self.update_rx = Some(rx);
+                }
+            }
+        }
+        if let Some(Ok(n)) = self.lang_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.lang_rx = None;
+            if n > 0 {
+                self.reload_language(ctx);
+            }
+        }
+        if let Some(result) = self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.update_rx = None;
+            match result {
+                Ok(release) => self.update = release,
+                Err(e) => log::warn!("Vérification des mises à jour impossible : {e}"),
+            }
+        }
+        if let Some(result) = self.install_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.install_rx = None;
+            match result {
+                Ok(()) => {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).spawn();
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(e) => {
+                    self.show_update = false;
+                    self.toasts.push(Tone::Error, self.lang.t("kit.update_failed"), e);
+                }
+            }
+        }
+        if self.args_rx.try_iter().count() > 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
+    fn start_install(&mut self) {
+        let Some(release) = self.update.clone() else { return };
+        let (dir, ua) = (self.work_dir.clone(), user_agent());
+        let checksum_text = self.lang.t("kit.update_checksum");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let r = update::install(&release, VERSION, &dir, &ua).map_err(|e| match e {
+                update::UpdateError::Checksum => checksum_text,
+                other => other.to_string(),
+            });
+            let _ = tx.send(r);
+        });
+        self.install_rx = Some(rx);
+    }
+
+    fn app_info(&self) -> ui_kit::AppInfo {
+        ui_kit::AppInfo { name: APP_NAME.into(), description: self.lang.t("app.description"), version: VERSION.into() }
+    }
+
+    fn kit_windows(&mut self, ctx: &egui::Context) {
+        let lang = self.lang.clone();
+        let tr = |k: &str| lang.t(k);
+        let langs: Vec<(String, String)> = rusty_core::lang::STEMS
+            .iter()
+            .map(|s| (s.to_string(), rusty_core::lang::language_name(lang::PACKS, s)))
+            .collect();
+        let folder = self.work_dir.join("lang").display().to_string();
+        if let Some(stem) = ui_kit::language_window(ctx, &mut self.show_language, &tr, &lang.stem, &langs, &folder) {
+            self.settings.common.language = stem;
+            self.save_settings();
+            self.reload_language(ctx);
+        }
+        let info = self.app_info();
+        ui_kit::about_window(ctx, &mut self.show_about, &tr, &info, LICENSE, REPOSITORY, AUTHORS);
+        if let Some(v) = self.update.as_ref().map(|r| r.version.clone()) {
+            let installing = self.install_rx.is_some();
+            if ui_kit::update_window(ctx, &mut self.show_update, &tr, &v, installing) == ui_kit::UpdateChoice::Install && !installing {
+                self.start_install();
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = ctx.input(|i| i.time);
+        self.zones.begin_frame(ctx);
+        self.poll_kit(ctx);
+        self.poll_scan(now);
+
+        let languages = self.lang.tf("kit.languages_count", &[("count", &rusty_core::lang::STEMS.len().to_string())]);
+        let update_version = self.update.as_ref().map(|r| r.version.clone());
+        let mut action = ui_kit::status_bar(
+            ctx,
+            &ui_kit::StatusInfo { online: self.online, languages: &languages, update: update_version.as_deref(), version: VERSION },
+        );
+        let info = self.app_info();
+        let labels: Vec<String> = SECTIONS.iter().map(|(_, key, _)| self.lang.t(key)).collect();
+        let items: Vec<ui_kit::SidebarItem> =
+            SECTIONS.iter().zip(&labels).map(|((_, _, icon), label)| ui_kit::SidebarItem { icon, label }).collect();
+        let mut selected = SECTIONS.iter().position(|(s, _, _)| *s == self.section).unwrap_or(0);
+        let collapsed_before = self.settings.common.sidebar_collapsed;
+        let a = ui_kit::sidebar(ctx, &mut self.logo, &info, &items, &mut selected, &mut self.settings.common.sidebar_collapsed);
+        if a != ui_kit::ChromeAction::None {
+            action = a;
+        }
+        self.section = SECTIONS[selected.min(SECTIONS.len() - 1)].0;
+        if self.settings.common.sidebar_collapsed != collapsed_before {
+            self.save_settings();
+        }
+        let title = labels[selected.min(labels.len() - 1)].clone();
+        let scan_label = if self.result.is_some() { self.lang.t("toolbar.rescan") } else { self.lang.t("toolbar.scan") };
+        let scanning = self.scanning();
+        let mut scan = false;
+        let a = ui_kit::toolbar(ctx, &title, |ui| {
+            if ui_kit::button_icon(ui, ui_kit::icons::REFRESH, &scan_label, ui_kit::ButtonKind::Primary).clicked() && !scanning {
+                scan = true;
+            }
+        });
+        if a != ui_kit::ChromeAction::None {
+            action = a;
+        }
+        if scan || (ctx.input(|i| i.key_pressed(egui::Key::F5)) && !scanning) {
+            self.start_scan(now);
+        }
+        match action {
+            ui_kit::ChromeAction::Settings | ui_kit::ChromeAction::About => self.show_about = true,
+            ui_kit::ChromeAction::Language => self.show_language = true,
+            ui_kit::ChromeAction::Update => self.show_update = true,
+            ui_kit::ChromeAction::None => {}
+        }
+
+        ui_kit::content(ctx, false, |ui| match self.section {
+            Section::Map => crate::ui::map::show(self, ui),
+            Section::Devices => crate::ui::devices::show(self, ui),
+            Section::Export => crate::ui::export_page::show(self, ui),
+        });
+
+        self.kit_windows(ctx);
+        self.toasts.show(ctx);
+        self.zones.end_frame(ctx);
+        if self.scanning() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+    }
+}

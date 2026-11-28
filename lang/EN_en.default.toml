@@ -1,0 +1,81 @@
+# Rusty NetMac - English (default language and fallback)
+lang_name = "English"
+
+[app]
+description = "Map the local network by MAC address"
+
+[nav]
+map = "Map"
+devices = "Devices"
+export = "Export"
+
+[toolbar]
+scan = "Scan the network"
+rescan = "Scan again"
+
+[scan]
+starting = "Preparing the scan..."
+probing = "Checking addresses: {done} / {total}"
+naming = "Looking up names..."
+not_yet = "No scan yet"
+not_yet_text = "Scan the network to find the devices connected to it. No administrator rights are needed; the scan takes about a minute."
+
+[map]
+summary = "{count} device(s) on {network} ({interface}), {when}"
+legend = "Solid line: known link. Dashed line: probable link (unmanaged switches and Wi-Fi cannot be seen from the network). A type followed by « ? » is deduced."
+internet = "Internet"
+network_gear = "Network equipment"
+wifi = "Wi-Fi (probable)"
+undetermined = "Wired or Wi-Fi (undetermined)"
+
+[kind]
+router = "Router / gateway"
+this_computer = "This computer"
+computer = "Computer"
+phone = "Phone or tablet"
+printer = "Printer"
+nas = "Network storage (NAS)"
+camera = "Camera"
+media = "TV / audio"
+iot = "Connected device"
+network_gear = "Access point / switch"
+unknown = "Unknown device"
+
+[devices]
+intro = "Every device that answered on the local network, with its maker (IEEE registry) and its deduced type."
+col_ip = "IP address"
+col_mac = "MAC address"
+col_vendor = "Maker"
+col_name = "Name"
+col_type = "Type"
+col_ports = "Open ports"
+random_mac = "random address"
+no_vendor = "Unknown maker"
+probable = "{kind} (probable)"
+no_ports = "No common port open"
+ports = "Open ports: {list}"
+limits = "Unmanaged switches have no address and cannot be detected: devices behind them appear as « undetermined ». Phones often use a random MAC address for privacy, so their maker is unknown."
+
+[export]
+intro = "Save the map to share or print it, or the full list of devices."
+title = "Local network map"
+save = "Save"
+png = "Image (PNG)"
+png_help = "To insert in a document or send by email."
+pdf = "PDF"
+pdf_help = "To print or archive."
+svg = "Vector drawing (SVG)"
+svg_help = "Editable in a drawing program, sharp at any size."
+markdown = "Report (Markdown)"
+markdown_help = "Table of devices and diagram, readable on GitHub, GitLab or in a wiki."
+json = "Data (JSON)"
+json_help = "Full list for another tool."
+col_certainty = "Certainty"
+probable = "probable"
+certain = "certain"
+saved = "Export saved"
+failed = "Export failed"
+
+[error]
+no_network = "No active network connection"
+no_network_text = "Connect the computer to a network (cable or Wi-Fi), then scan again."
