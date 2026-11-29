@@ -12,12 +12,16 @@ mod app;
 mod device;
 mod icons;
 mod export;
+mod frames;
 mod job;
 mod lang;
 mod links;
 mod mac;
 mod names;
 mod netinfo;
+mod passive;
+mod pcap;
+mod privilege;
 mod probe;
 mod range;
 mod scan;
@@ -51,9 +55,19 @@ fn main() -> eframe::Result<()> {
         update::Startup::Normal => None,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let args_rx = match instance::start(app::APP_ID, &args) {
-        instance::Instance::Secondary => return Ok(()),
-        instance::Instance::Primary(rx) => rx,
+    // Relance avec droits élevés : l'instance précédente se ferme juste après avoir lancé
+    // celle-ci ; on attend qu'elle libère sa place (10 s au plus) au lieu de se prendre
+    // pour un second lancement.
+    let mut attempts = if args.iter().any(|a| a == privilege::ELEVATED_ARG) { 100 } else { 1 };
+    let args_rx = loop {
+        match instance::start(app::APP_ID, &args) {
+            instance::Instance::Primary(rx) => break rx,
+            instance::Instance::Secondary if attempts > 1 => {
+                attempts -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            instance::Instance::Secondary => return Ok(()),
+        }
     };
     update::mark_healthy_later(work_dir.clone());
 

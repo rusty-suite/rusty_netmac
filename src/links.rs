@@ -6,8 +6,8 @@
 //! et l'indice utilisé. Rien n'est affirmé sans preuve : seuls la passerelle et cet
 //! ordinateur sont « certains ».
 //!
-//! Non fait : l'écoute passive de trames (LLDP, CDP, HomePlug AV, DHCP, mDNS) demande
-//! Npcap (Windows) ou les droits root (Linux) ; elle reste hors de cette version.
+//! Les liens « certains » viennent aussi de l'écoute passive facultative de trames (LLDP, CDP,
+//! HomePlug AV : module `passive`, qui demande Npcap sous Windows ou les droits root sous Linux).
 //! Tout ici est pur et testé ; les mesures viennent de `probe`.
 
 use crate::device::{Device, Kind, Link};
@@ -102,6 +102,12 @@ pub enum Clue {
     DoubleNat,
     /// Placement choisi à la main par l'utilisateur.
     Manual,
+    /// Voisin annoncé en LLDP : raccordé directement à cette carte.
+    Lldp,
+    /// Voisin annoncé en CDP : raccordé directement à cette carte.
+    Cdp,
+    /// Trames de gestion d'adaptateur CPL (HomePlug AV, MediaXtream) vues sur le réseau.
+    HomePlug,
 }
 
 impl Clue {
@@ -121,6 +127,9 @@ impl Clue {
             Clue::ProxyArp => "clue.proxy_arp",
             Clue::DoubleNat => "clue.double_nat",
             Clue::Manual => "clue.manual",
+            Clue::Lldp => "clue.lldp",
+            Clue::Cdp => "clue.cdp",
+            Clue::HomePlug => "clue.homeplug",
         }
     }
 }
@@ -156,6 +165,15 @@ pub fn base_link(d: &Device, own: AdapterKind) -> LinkInfo {
             AdapterKind::Wifi => LinkInfo::new(LinkKind::Wifi, Confidence::Certain, Clue::OwnAdapter),
             _ => LinkInfo::new(LinkKind::Unknown, Confidence::Certain, Clue::OwnAdapter),
         },
+        // Écoute passive : annonces des appareils eux-mêmes, donc certaines.
+        _ if d.extra.neighbor.is_some() => {
+            let clue = match d.extra.neighbor.as_ref().map(|n| n.protocol) {
+                Some(crate::passive::Protocol::Cdp) => Clue::Cdp,
+                _ => Clue::Lldp,
+            };
+            LinkInfo::new(LinkKind::Cable, Confidence::Certain, clue)
+        }
+        Kind::Powerline if d.extra.powerline => LinkInfo::new(LinkKind::Powerline, Confidence::Certain, Clue::HomePlug),
         Kind::Powerline => LinkInfo::new(LinkKind::Powerline, Confidence::Medium, Clue::VendorPowerline),
         _ if d.mac.is_local() => LinkInfo::new(LinkKind::Wifi, Confidence::Medium, Clue::RandomMac),
         Kind::Phone | Kind::Iot => LinkInfo::new(LinkKind::Wifi, Confidence::Low, Clue::TypicalWifi),
@@ -218,7 +236,7 @@ pub fn recompute(devices: &mut [Device], own: AdapterKind, deduce_links: bool, p
 }
 
 /// Rôle fixé (passerelle, cet ordinateur) : jamais réinterprété par les déductions.
-fn is_role(d: &Device) -> bool {
+pub fn is_role(d: &Device) -> bool {
     matches!(d.kind, Kind::Router | Kind::ThisComputer)
 }
 
@@ -281,7 +299,7 @@ pub fn deduce(devices: &mut [Device], own: AdapterKind) {
         .filter(|d| matches!(d.kind, Kind::Powerline | Kind::Repeater))
         .filter_map(|d| d.extra.latency.filter(|l| l.mean_ms >= EXTRA_HOP_MEAN_MS).map(|l| (d.ip, d.kind, l)))
         .collect();
-    for d in devices.iter_mut().filter(|d| !is_role(d) && !d.kind.is_pass_through() && d.link_info.behind.is_none()) {
+    for d in devices.iter_mut().filter(|d| !is_role(d) && !d.kind.is_pass_through() && d.link_info.behind.is_none() && d.link_info.confidence != Confidence::Certain) {
         let Some(lat) = d.extra.latency else { continue };
         // Le point de passage le plus proche en latence (au-dessous de l'appareil).
         let best = passes.iter().filter(|(_, _, p)| same_latency_group(p, &lat)).max_by(|a, b| a.2.mean_ms.total_cmp(&b.2.mean_ms));

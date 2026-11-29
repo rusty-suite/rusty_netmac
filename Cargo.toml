@@ -1,6 +1,6 @@
 [package]
 name = "rusty_netmac"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty NetMac : carte du réseau local par adresses MAC, fabricants, types d'appareils, export"
@@ -25,6 +25,8 @@ rfd = "0.15"
 # Interface active et passerelle (sans pilote de capture)
 netdev = "0.31"
 dns-lookup = "2"
+# Chargement à l'exécution de Npcap / libpcap (écoute passive facultative, sans liaison)
+libloading = "0.8"
 # Police des icônes (déjà utilisée par le kit) : intégrée aussi aux exports SVG/PNG/PDF
 egui-phosphor = "0.9"
 # Base des fabricants compressée (data/oui.tsv.gz)

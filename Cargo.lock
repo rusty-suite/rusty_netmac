@@ -3191,7 +3191,7 @@ dependencies = [
 
 [[package]]
 name = "rusty_netmac"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "dns-lookup",
@@ -3201,6 +3201,7 @@ dependencies = [
  "flate2",
  "ico",
  "image",
+ "libloading",
  "log",
  "netdev",
  "resvg 0.44.0",
