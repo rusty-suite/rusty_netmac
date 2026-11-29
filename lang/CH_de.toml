@@ -23,11 +23,12 @@ identifying = "System und Namen werden gelesen..."
 
 [map]
 summary = "{count} Gerät(e) in {network} ({interface}), {when}"
-legend = "Durchgezogene Linie: bekannte Verbindung. Gestrichelt: wahrscheinliche Verbindung (nicht verwaltete Switches und WLAN sind vom Netzwerk aus nicht sichtbar). Ein Typ mit « ? » ist abgeleitet."
+legend = "Durchgezogene Linie: sicher bekannte Verbindung. Gestrichelt: wahrscheinliche Verbindung, mit der Maus darüberfahren zeigt den verwendeten Hinweis (unverwaltete Switches sind aus dem Netzwerk nicht sichtbar). Ein Typ mit « ? » ist abgeleitet."
 internet = "Internet"
 network_gear = "Netzwerkgeräte"
 wifi = "WLAN (wahrscheinlich)"
 undetermined = "Kabel oder WLAN (unbestimmt)"
+upstream = "Vorgelagerter Router (doppeltes NAT)"
 
 [kind]
 router = "Router / Gateway"
@@ -136,3 +137,35 @@ os_detect = "Betriebssystem erkennen"
 os_detect_help = "Ein Ping pro Gerät (TTL) und mDNS- / NetBIOS-Namensabfragen. Leicht, nichts Aufdringliches. Standardmässig aus."
 on = "Ein"
 off = "Aus"
+deduce = "Topologie ableiten"
+deduce_help = "Fünf Pings pro Gerät (Latenz, Jitter) und eine kurze Routenverfolgung zu einer öffentlichen Adresse, um einen zweiten Router zu erkennen. Nur ICMP."
+
+[link]
+cable = "Kabel"
+wifi = "WLAN"
+powerline = "Powerline"
+unknown = "unbekannt"
+tip = "Verbindung: {kind} ({confidence})
+Hinweis: {clue}"
+latency = "Latenz {mean} ms, Jitter {jitter} ms"
+behind = "Wahrscheinlich hinter {ip}"
+
+[confidence]
+low = "schwacher Hinweis"
+medium = "wahrscheinlich"
+certain = "sicher"
+
+[clue]
+none = "Kein Hinweis: die Verbindung ist aus dem Netzwerk nicht erkennbar"
+gateway = "Standardroute des Systems"
+own_adapter = "Adaptertyp dieses Computers"
+vendor_powerline = "Der Hersteller (OUI) baut Powerline-Adapter"
+random_mac = "Zufällige MAC-Adresse: typisch für ein Smartphone im WLAN"
+typical_wifi = "Dieser Gerätetyp ist meist im WLAN"
+high_jitter = "Hoher Jitter bei den Pings: typisch für WLAN"
+low_latency = "Sehr niedrige, stabile Latenz: typisch für ein Kabel"
+extra_latency = "Stabile Zusatzlatenz: Powerline- oder Repeater-Sprung möglich"
+latency_group = "Gleiches Latenzprofil wie ein Powerline-Adapter oder Repeater: wahrscheinlich dahinter"
+same_mac = "Gleiche MAC-Adresse für mehrere IP-Adressen: Repeater oder ARP-Proxy"
+proxy_arp = "Antwortet mit der MAC-Adresse des Gateways: ARP-Proxy des Routers"
+double_nat = "Ein privater Router liegt vor dem Internet: doppeltes NAT"

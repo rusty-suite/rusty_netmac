@@ -24,7 +24,7 @@ pub fn user_agent() -> String {
     format!("{APP_ID}/{VERSION}")
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub common: CommonSettings,
@@ -40,6 +40,26 @@ pub struct Settings {
     /// Lecture du système (TTL) et des noms mDNS / NetBIOS : désactivée par défaut.
     #[serde(default)]
     pub os_detect: bool,
+    /// Déduction de topologie (échos répétés, suivi de route) : activée par défaut, ICMP seulement.
+    #[serde(default = "default_true")]
+    pub deduce_topology: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            common: Default::default(),
+            target: Default::default(),
+            layout: Default::default(),
+            cluster_by: Default::default(),
+            os_detect: false,
+            deduce_topology: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,7 +169,7 @@ impl App {
             }
         };
         let (tx, rx) = mpsc::channel();
-        let options = job::Options { os_detect: self.settings.os_detect };
+        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology };
         std::thread::spawn(move || job::run(tx, resolved, options));
         self.scan_rx = Some(rx);
         self.error = None;
@@ -174,12 +194,25 @@ impl App {
                 network_gear: &lang.t("map.network_gear"),
                 wifi: &lang.t("map.wifi"),
                 undetermined: &lang.t("map.undetermined"),
+                upstream: &lang.t("map.upstream"),
                 unknown_vendor: &lang.t("devices.no_vendor"),
                 kind: &kind,
             },
             self.settings.layout,
             self.settings.cluster_by,
+            self.result.as_ref().and_then(|r| r.upstream),
         )
+    }
+
+    /// Info-bulle d'un lien : nature, confiance et indice utilisé.
+    pub fn link_tip(&self, info: &crate::links::LinkInfo) -> String {
+        let l = &self.lang;
+        let mut tip = l.tf("link.tip", &[("kind", &l.t(info.kind.key())), ("confidence", &l.t(info.confidence.key())), ("clue", &l.t(info.clue.key()))]);
+        if let Some(ip) = info.behind {
+            tip.push('\n');
+            tip.push_str(&l.tf("link.behind", &[("ip", &ip.to_string())]));
+        }
+        tip
     }
 
     pub fn save_settings(&self) {
@@ -309,6 +342,7 @@ impl App {
         let mut show_settings = self.show_settings;
         let mut check_updates = self.settings.common.check_updates;
         let mut os_detect = self.settings.os_detect;
+        let mut deduce = self.settings.deduce_topology;
         ui_kit::dialog(
             ctx,
             "settings",
@@ -333,12 +367,22 @@ impl App {
                     &lang.t("settings.on"),
                     &lang.t("settings.off"),
                 );
+                ui_kit::row_separator(ui);
+                ui_kit::update_toggle_row(
+                    ui,
+                    &mut deduce,
+                    &lang.t("settings.deduce"),
+                    &lang.t("settings.deduce_help"),
+                    &lang.t("settings.on"),
+                    &lang.t("settings.off"),
+                );
             },
             |_| {},
         );
         self.show_settings = show_settings;
-        if os_detect != self.settings.os_detect {
+        if os_detect != self.settings.os_detect || deduce != self.settings.deduce_topology {
             self.settings.os_detect = os_detect;
+            self.settings.deduce_topology = deduce;
             self.save_settings();
         }
         if check_updates != self.settings.common.check_updates {

@@ -7,6 +7,7 @@
 use crate::device::Kind;
 use crate::icons;
 use crate::job::ScanResult;
+use crate::links::{LinkInfo, LinkKind};
 use crate::topology::{Layout, Role, ICON_SPACE, NODE_H, NODE_W};
 use std::sync::Arc;
 
@@ -39,8 +40,29 @@ fn fit(s: &str, max_chars: usize) -> String {
     }
 }
 
-pub fn svg(layout: &Layout, title: &str, subtitle: &str) -> String {
-    let head = 56.0;
+/// Couleur d'un lien selon sa nature (mêmes teintes qu'à l'écran).
+fn link_color(kind: LinkKind) -> &'static str {
+    match kind {
+        LinkKind::Cable => "#14B8A6",
+        LinkKind::Wifi => "#A78BFA",
+        LinkKind::Powerline => "#F97316",
+        LinkKind::Unknown => "#94A3B8",
+    }
+}
+
+/// Textes du schéma exporté (traduits par l'appelant).
+pub struct SvgText<'a> {
+    pub title: &'a str,
+    pub subtitle: &'a str,
+    /// Nom d'une nature de lien (légende).
+    pub link_label: &'a dyn Fn(LinkKind) -> String,
+    /// Texte d'info-bulle d'un lien (nature, confiance, indice) : élément `<title>` du SVG.
+    pub tip: &'a dyn Fn(&LinkInfo) -> String,
+}
+
+pub fn svg(layout: &Layout, text: &SvgText) -> String {
+    let (title, subtitle) = (text.title, text.subtitle);
+    let head = 80.0;
     let (w, h) = (layout.width, layout.height + head);
     let mut s = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"Inter\">\n\
@@ -50,13 +72,29 @@ pub fn svg(layout: &Layout, title: &str, subtitle: &str) -> String {
         xml(title),
         xml(subtitle)
     );
+    // Légende des liens : un trait d'exemple par nature (dans l'en-tête, au-dessus du schéma décalé de `head`).
+    let mut lx = 24.0;
+    for kind in LinkKind::ALL {
+        let label = (text.link_label)(kind);
+        let dash = if kind == LinkKind::Unknown { " stroke-dasharray=\"4 3\"" } else { "" };
+        s.push_str(&format!(
+            "<line x1=\"{lx}\" y1=\"-14\" x2=\"{}\" y2=\"-14\" stroke=\"{}\" stroke-width=\"2\"{dash}/>\n<text x=\"{}\" y=\"-10\" font-size=\"11\" fill=\"#475569\">{}</text>\n",
+            lx + 22.0,
+            link_color(kind),
+            lx + 28.0,
+            xml(&label)
+        ));
+        lx += 28.0 + label.chars().count() as f32 * 6.5 + 16.0;
+    }
     for e in &layout.edges {
         let pts = crate::topology::route(&layout.nodes[e.from], &layout.nodes[e.to], e.route);
         let d: Vec<String> = pts.iter().enumerate().map(|(i, (x, y))| format!("{}{x} {y}", if i == 0 { "M" } else { "L" })).collect();
         let dash = if e.probable { " stroke-dasharray=\"6 5\"" } else { "" };
         s.push_str(&format!(
-            "<path d=\"{}\" fill=\"none\" stroke=\"#94A3B8\" stroke-width=\"1.5\"{dash}/>\n",
-            d.join(" ")
+            "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.5\"{dash}><title>{}</title></path>\n",
+            d.join(" "),
+            link_color(e.info.kind),
+            xml(&(text.tip)(&e.info))
         ));
     }
     for n in &layout.nodes {
@@ -147,6 +185,8 @@ pub struct MdLabels<'a> {
     pub summary: String,
     pub cols: [&'a str; 7],
     pub kind: &'a dyn Fn(Kind) -> String,
+    /// Nom d'une nature de lien (étiquette des liens du schéma Mermaid).
+    pub link: &'a dyn Fn(LinkKind) -> String,
     pub probable: &'a str,
     pub certain: &'a str,
     pub note: &'a str,
@@ -175,7 +215,9 @@ pub fn markdown(result: &ScanResult, layout: &Layout, l: &MdLabels) -> String {
     }
     for e in &layout.edges {
         let arrow = if e.probable { "-.->" } else { "-->" };
-        md.push_str(&format!("  n{} {arrow} n{}\n", e.from, e.to));
+        // Étiquette de la nature du lien quand elle est connue ou déduite.
+        let label = if e.info.kind == LinkKind::Unknown { String::new() } else { format!("|{}|", (l.link)(e.info.kind).replace('|', "/")) };
+        md.push_str(&format!("  n{} {arrow}{label} n{}\n", e.from, e.to));
     }
     md.push_str("```\n\n");
     md.push_str(&format!("> {}\n", l.note));
@@ -197,25 +239,29 @@ mod tests {
     use crate::device::Device;
     use crate::topology::{layout, ClusterBy, Labels, LayoutKind};
 
+    fn texts<'a>(title: &'a str, subtitle: &'a str) -> SvgText<'a> {
+        SvgText { title, subtitle, link_label: &|k| format!("{k:?}"), tip: &|i| format!("{:?} <{:?}>", i.kind, i.clue) }
+    }
+
     fn sample() -> (ScanResult, Layout) {
         use crate::device::classify;
         use crate::mac::Mac;
         let mk = |ip: &str, mac: &str, gw: bool, me: bool| {
             let mac = Mac::parse(mac).unwrap();
             let (kind, certain, link) = classify(&mac, None, &Default::default(), gw, me);
-            Device { ip: ip.parse().unwrap(), mac, vendor: Some("Maker <&> Co".into()), name: None, ports: [80u16].into_iter().collect(), kind, certain, link, extra: Default::default() }
+            Device { ip: ip.parse().unwrap(), mac, vendor: Some("Maker <&> Co".into()), name: None, ports: [80u16].into_iter().collect(), kind, certain, link, extra: Default::default(), link_info: Default::default() }
         };
         let devices = vec![mk("192.168.1.1", "00:11:22:33:44:01", true, false), mk("192.168.1.30", "DA:11:22:33:44:03", false, false)];
         let net = crate::scan::LocalNet::example();
-        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
-        let lay = layout(&devices, &labels, LayoutKind::Tree, ClusterBy::Subnet).normalized();
-        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, when: "2026-11-28 12:00".into() }, lay)
+        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
+        let lay = layout(&devices, &labels, LayoutKind::Tree, ClusterBy::Subnet, None).normalized();
+        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, upstream: None, when: "2026-11-28 12:00".into() }, lay)
     }
 
     #[test]
     fn svg_is_valid_and_escaped() {
         let (_, lay) = sample();
-        let s = svg(&lay, "Réseau <test>", "sous-titre");
+        let s = svg(&lay, &texts("Réseau <test>", "sous-titre"));
         assert!(s.contains("Réseau &lt;test&gt;"));
         assert!(s.contains("stroke-dasharray"));
         assert!(tree(&s).is_ok());
@@ -225,13 +271,13 @@ mod tests {
     #[test]
     fn every_layout_mode_exports() {
         let (r, _) = sample();
-        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
+        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
         for kind in LayoutKind::ALL {
             let mut off = crate::topology::Offsets::new();
-            let base = layout(&r.devices, &labels, kind, ClusterBy::Vendor);
+            let base = layout(&r.devices, &labels, kind, ClusterBy::Vendor, None);
             off.insert(base.nodes[1].key.clone(), (-400.0, 90.0));
             let lay = base.with_offsets(&off).normalized();
-            let s = svg(&lay, "t", "s");
+            let s = svg(&lay, &texts("t", "s"));
             assert!(tree(&s).is_ok(), "{kind:?}");
             assert_eq!(&png(&s).unwrap()[1..4], b"PNG");
         }
@@ -240,7 +286,7 @@ mod tests {
     #[test]
     fn png_and_pdf_render() {
         let (_, lay) = sample();
-        let s = svg(&lay, "Réseau", "");
+        let s = svg(&lay, &texts("Réseau", ""));
         let p = png(&s).unwrap();
         assert_eq!(&p[1..4], b"PNG");
         let d = pdf(&s).unwrap();
@@ -255,6 +301,7 @@ mod tests {
             summary: "2 appareils".into(),
             cols: ["IP", "MAC", "Fabricant", "Nom", "Type", "Certitude", "Ports"],
             kind: &|k| format!("{k:?}"),
+            link: &|k| format!("{k:?}"),
             probable: "probable",
             certain: "sûr",
             note: "note",

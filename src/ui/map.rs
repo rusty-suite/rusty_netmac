@@ -9,6 +9,7 @@ use super::state_banners;
 use crate::app::App;
 use crate::device::Kind;
 use crate::icons;
+use crate::links::LinkKind;
 use crate::topology::{self, ClusterBy, LayoutKind, Offsets, Role, ICON_SPACE, MAX_ZOOM, MIN_ZOOM, NODE_H, NODE_W};
 use egui::{pos2, vec2, Rect, Stroke, Vec2};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
@@ -50,6 +51,34 @@ fn accent(kind: Option<Kind>) -> egui::Color32 {
         Some(_) => tk::SUCCESS,
         None => tk::BORDER_STRONG,
     }
+}
+
+/// Couleur d'un lien selon sa nature (charte : teintes déjà utilisées pour les types).
+pub fn link_color(kind: LinkKind) -> egui::Color32 {
+    match kind {
+        LinkKind::Cable => tk::ACCENT_TEAL,
+        LinkKind::Wifi => tk::ZONE_STATUS,
+        LinkKind::Powerline => tk::ACCENT_RUST,
+        LinkKind::Unknown => tk::BORDER_STRONG,
+    }
+}
+
+/// Légende des liens : un échantillon de trait par nature.
+fn legend(app: &App, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        for kind in LinkKind::ALL {
+            let (rect, _) = ui.allocate_exact_size(vec2(22.0, 12.0), egui::Sense::hover());
+            let stroke = Stroke::new(2.0, link_color(kind));
+            let (a, b) = (rect.left_center(), rect.right_center());
+            if kind == LinkKind::Unknown {
+                ui.painter().extend(egui::Shape::dashed_line(&[a, b], stroke, 4.0, 3.0));
+            } else {
+                ui.painter().line_segment([a, b], stroke);
+            }
+            ui.label(Text::Caption.rich(app.lang.t(kind.key())).color(tk::TEXT_SECONDARY));
+            ui.add_space(tk::SPACE_2);
+        }
+    });
 }
 
 /// Police de la charte à l'échelle de la vue (taille bornée pour rester lisible).
@@ -106,6 +135,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ],
     )).color(tk::TEXT_SECONDARY));
     ui.label(Text::Caption.rich(app.lang.t("map.legend")).color(tk::TEXT_MUTED));
+    legend(app, ui);
     toolbar(app, ui);
 
     // Nouveau balayage ou autre mode : on repart d'une vue ajustée, sans anciens déplacements.
@@ -154,10 +184,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let (zoom, pan) = (state.zoom, state.pan);
     let to_screen = |x: f32, y: f32| rect.min + pan + vec2(x, y) * zoom;
 
-    let stroke = Stroke::new((1.5 * zoom).clamp(0.8, 2.5), tk::BORDER_STRONG);
+    let width = (1.5 * zoom).clamp(0.8, 2.5);
+    let mut hovered_edge: Option<(f32, String)> = None;
     for e in &layout.edges {
         let pts: Vec<egui::Pos2> =
             topology::route(&layout.nodes[e.from], &layout.nodes[e.to], e.route).into_iter().map(|(x, y)| to_screen(x, y)).collect();
+        let stroke = Stroke::new(width, link_color(e.info.kind));
+        // Info-bulle du lien le plus proche du curseur (à 6 px près).
+        if let Some(cursor) = canvas.hover_pos() {
+            let screen: Vec<(f32, f32)> = pts.iter().map(|p| (p.x, p.y)).collect();
+            let d = topology::distance_to_polyline(&screen, (cursor.x, cursor.y));
+            if d <= 6.0 && hovered_edge.as_ref().map(|(best, _)| d < *best).unwrap_or(true) {
+                hovered_edge = Some((d, app.link_tip(&e.info)));
+            }
+        }
         for w in pts.windows(2) {
             if e.probable {
                 painter.extend(egui::Shape::dashed_line(w, stroke, 6.0 * zoom.max(0.5), 5.0 * zoom.max(0.5)));
@@ -167,6 +207,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
 
+    if let Some((_, tip)) = hovered_edge {
+        canvas.clone().on_hover_text_at_pointer(tip);
+    }
     let mut dragged: Option<(String, Vec2)> = None;
     for n in &layout.nodes {
         let r = Rect::from_min_size(to_screen(n.x, n.y), vec2(NODE_W, NODE_H) * zoom);
@@ -218,8 +261,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(d) = n.device.and_then(|i| result.devices.get(i)) {
             let ports = d.ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+            // Système deviné, latence mesurée, nature du lien et indice utilisé.
+            let mut extra = d.extra.os.map(|o| format!("\n{}", app.lang.t(o.key()))).unwrap_or_default();
+            if let Some(l) = d.extra.latency {
+                let (mean, jitter) = (format!("{:.1}", l.mean_ms), format!("{:.1}", l.jitter_ms));
+                extra.push_str(&format!("\n{}", app.lang.tf("link.latency", &[("mean", &mean), ("jitter", &jitter)])));
+            }
+            extra.push_str(&format!("\n{}", app.link_tip(&d.link_info)));
             resp.on_hover_text(format!(
-                "{}\n{}\nMAC {}\n{}\n{}",
+                "{}\n{}\nMAC {}\n{}\n{}{extra}",
                 d.title(),
                 d.ip,
                 d.mac,

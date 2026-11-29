@@ -119,6 +119,56 @@ pub fn ping_all(ips: &[Ipv4Addr], count: u32) -> HashMap<Ipv4Addr, PingResult> {
     Arc::try_unwrap(out).ok().and_then(|m| m.into_inner().ok()).unwrap_or_default()
 }
 
+/// Cible fixe du suivi de route : une adresse publique connue, jamais une saisie.
+/// Seuls les premiers sauts sont demandés, pour voir ce qu'il y a derrière la passerelle.
+pub const TRACE_TARGET: &str = "1.1.1.1";
+const TRACE_MAX_HOPS: u32 = 4;
+
+/// Adresse non routable sur Internet : privée (RFC 1918) ou partagée des opérateurs
+/// (100.64.0.0/10, NAT de l'opérateur).
+pub fn is_private_or_shared(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    ip.is_private() || (o[0] == 100 && (64..128).contains(&o[1]))
+}
+
+/// Lit la sortie de `tracert` / `traceroute` : une entrée par saut, `None` si sans réponse.
+pub fn parse_trace(text: &str) -> Vec<Option<Ipv4Addr>> {
+    text.lines()
+        .filter_map(|line| {
+            let mut tokens = line.split_whitespace();
+            // Une ligne de saut commence par son numéro.
+            tokens.next()?.parse::<u32>().ok()?;
+            Some(line.split_whitespace().skip(1).filter_map(|t| t.trim_matches(['[', ']']).parse::<Ipv4Addr>().ok()).last())
+        })
+        .collect()
+}
+
+/// Routeur privé situé entre la passerelle et Internet (double NAT), s'il y en a un :
+/// premier saut répondant après la passerelle, tant qu'on n'a pas vu d'adresse publique.
+pub fn upstream_router(hops: &[Option<Ipv4Addr>], gateway: Ipv4Addr) -> Option<Ipv4Addr> {
+    let start = hops.iter().position(|h| *h == Some(gateway)).map(|i| i + 1).unwrap_or(1);
+    hops.iter().skip(start).flatten().next().copied().filter(|ip| is_private_or_shared(*ip))
+}
+
+/// Suivi de route vers `TRACE_TARGET` (écho ICMP à durée de vie croissante, sans nom).
+pub fn trace() -> Vec<Option<Ipv4Addr>> {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = std::process::Command::new("tracert");
+        c.args(["-d", "-h", &TRACE_MAX_HOPS.to_string(), "-w", "600", TRACE_TARGET]).creation_flags(CREATE_NO_WINDOW);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("traceroute");
+        c.args(["-n", "-m", &TRACE_MAX_HOPS.to_string(), "-q", "1", "-w", "1", TRACE_TARGET]);
+        c
+    };
+    cmd.output().map(|o| parse_trace(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +212,56 @@ mod tests {
     fn single_reply_has_zero_jitter() {
         let r = PingResult { sent: 1, ttl: Some(64), rtts_ms: vec![3.0] };
         assert_eq!(r.latency().unwrap().jitter_ms, 0.0);
+    }
+
+    #[test]
+    fn trace_output_and_double_nat() {
+        let t = "Tracing route to 1.1.1.1 over a maximum of 4 hops
+
+  1    <1 ms    <1 ms    <1 ms  192.168.1.1
+  2     2 ms     1 ms     2 ms  10.0.0.1
+  3     *        *        *     Request timed out.
+  4     9 ms     9 ms    10 ms  81.2.3.4
+
+Trace complete.
+";
+        let hops = parse_trace(t);
+        assert_eq!(hops, vec![Some("192.168.1.1".parse().unwrap()), Some("10.0.0.1".parse().unwrap()), None, Some("81.2.3.4".parse().unwrap())]);
+        assert_eq!(upstream_router(&hops, "192.168.1.1".parse().unwrap()), Some("10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn no_double_nat_when_the_next_hop_is_public() {
+        let hops = vec![Some("192.168.1.1".parse().unwrap()), Some("81.2.3.4".parse().unwrap())];
+        assert_eq!(upstream_router(&hops, "192.168.1.1".parse().unwrap()), None);
+        assert_eq!(upstream_router(&[], "192.168.1.1".parse().unwrap()), None);
+        // Linux : « 1  192.168.1.1  0.4 ms »
+        assert_eq!(parse_trace(" 1  192.168.1.1  0.4 ms
+ 2  * 
+"), vec![Some("192.168.1.1".parse().unwrap()), None]);
+    }
+
+    #[test]
+    fn carrier_grade_nat_counts_as_private() {
+        assert!(is_private_or_shared("100.64.1.1".parse().unwrap()));
+        assert!(is_private_or_shared("10.1.2.3".parse().unwrap()));
+        assert!(!is_private_or_shared("100.128.0.1".parse().unwrap()));
+        assert!(!is_private_or_shared("8.8.8.8".parse().unwrap()));
+    }
+
+    /// Machine réelle : écho vers soi-même, dans la langue du système. `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_ping_on_loopback() {
+        let r = ping(Ipv4Addr::LOCALHOST, 3);
+        assert!(r.ttl.is_some(), "TTL non lu : sortie de ping non reconnue");
+        assert_eq!(r.rtts_ms.len(), 3);
+    }
+
+    /// Machine réelle : le suivi de route donne au moins un saut. `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_trace_gives_hops() {
+        assert!(!trace().is_empty());
     }
 }
