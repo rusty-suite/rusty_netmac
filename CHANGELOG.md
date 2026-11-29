@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.3.0] - 2026-11-29
+
 ### Modifié
 - Kit rusty_kit v0.5.0 : vérification des mises à jour sans API GitHub, au plus une fois par 24 h, bouton « Vérifier maintenant » dans les Paramètres, message non bloquant si la limite est atteinte.
 - Le balayage affiche ses étapes (ARP, noms DNS, pings, suivi de route, noms annoncés) avec l'étape en cours ; le suivi de route est maintenant une étape à part.
