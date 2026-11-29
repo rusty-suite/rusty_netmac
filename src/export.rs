@@ -285,7 +285,7 @@ mod tests {
         let net = crate::scan::LocalNet::example();
         let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
         let lay = layout(&devices, &labels, LayoutKind::Tree, ClusterBy::Subnet, None).normalized();
-        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, upstream: None, neighbors6: vec![], dns: vec![], dhcp: None, deduced: true, when: "2026-11-28 12:00".into() }, lay)
+        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, upstream: None, neighbors6: vec![], dns: vec![], dhcp: None, deduced: true, capture: None, when: "2026-11-28 12:00".into() }, lay)
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use crate::device::{classify, Device, Os};
 use crate::netinfo::{self, DnsServer, Neighbor6};
-use crate::{links, names, probe};
+use crate::{links, names, passive, probe};
 use crate::scan::{self, LocalNet, Progress};
 use crate::target::Resolved;
 use std::collections::HashSet;
@@ -26,6 +26,9 @@ pub struct ScanResult {
     pub dhcp: Option<netinfo::DhcpInfo>,
     /// La déduction de topologie était active à ce balayage (pour rejouer les placements).
     pub deduced: bool,
+    /// Écoute passive de trames : ce qu'elle a appris, ou pourquoi elle n'a pas eu lieu
+    /// (absente si le réglage est désactivé).
+    pub capture: Option<passive::Outcome>,
     /// Date du balayage (affichée et reprise dans les exports).
     pub when: String,
 }
@@ -44,6 +47,8 @@ pub struct Options {
     pub deduce: bool,
     /// Corrections manuelles « placé derrière… », appliquées après les déductions.
     pub placements: links::Placements,
+    /// Écoute passive de trames, lancée en parallèle du balayage : `None` = désactivée.
+    pub capture: Option<passive::Options>,
 }
 
 /// Échos par appareil pour mesurer latence et gigue.
@@ -52,6 +57,11 @@ const PINGS_FOR_LATENCY: u32 = 5;
 /// Balaie la cible choisie (carte ou plage) et rien d'autre.
 pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     let Resolved { net, hosts, scope, .. } = target;
+    // L'écoute court pendant le balayage (elle ne coûte alors que son reste) ; rien n'est émis.
+    let listener = options.capture.map(|o| {
+        let (id, own) = (net.id.clone(), net.mac);
+        std::thread::spawn(move || passive::listen(&id, own, o))
+    });
     let (ptx, prx) = std::sync::mpsc::channel();
     let forward = {
         let tx = tx.clone();
@@ -111,6 +121,16 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
         let _ = tx.send(Event::Progress(Progress::Identifying));
         read_names(&mut devices, net.address);
     }
+    // Écoute passive : fusion des annonces dans les appareils, avant la déduction des liens.
+    let mut capture = None;
+    if let Some(handle) = listener {
+        let _ = tx.send(Event::Progress(Progress::Listening));
+        let outcome = handle.join().unwrap_or(passive::Outcome::Failed(crate::pcap::Unavailable::Failed));
+        if let passive::Outcome::Done(c) = &outcome {
+            c.apply(&mut devices);
+        }
+        capture = Some(outcome);
+    }
     // Déduction complète, ou lien de base seul (rôles, type, MAC) si elle est désactivée ;
     // les placements manuels de l'utilisateur passent par-dessus.
     links::recompute(&mut devices, net.kind, options.deduce, &options.placements);
@@ -119,7 +139,7 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     let dns = dns_servers(&net);
     let dhcp = netinfo::dhcp_lease(net.address, &net.id);
     let _ = tx.send(Event::Progress(Progress::Finished));
-    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, deduced: options.deduce, when })));
+    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, deduced: options.deduce, capture, when })));
 }
 
 /// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie).

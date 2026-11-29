@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Écoute passive de trames (réglage facultatif, désactivé par défaut, durée réglable de 5 à 120 s, 30 s par défaut) pour affiner la topologie : voisins LLDP et CDP (lien « certain » câble, type annoncé, nom, port, plateforme), adaptateurs CPL vus par leurs trames de gestion HomePlug AV et MediaXtream (type « certain »), noms et classes de fabricant DHCP (options 12 et 60), noms et modèles mDNS et SSDP qui précisent le type d'un appareil inconnu. Section « Écoute passive » dans les infos réseau.
+- Bibliothèque de capture chargée à l'exécution (Npcap sous Windows, libpcap sous Linux, via `libloading`) : aucune dépendance de liaison, le programme tourne et se compile sans elle. Absente, le réglage l'indique avec un lien vers npcap.com (rien n'est téléchargé). Écoute seule : rien n'est émis, aucune trame enregistrée, mode promiscuité désactivé par défaut (réglage).
+- Bouton « Relancer en administrateur » dans les Paramètres, sur clic seulement, quand la capture est active sans droits élevés.
+
 ## [0.3.0] - 2026-11-29
 
 ### Modifié

@@ -3201,6 +3201,7 @@ dependencies = [
  "flate2",
  "ico",
  "image",
+ "libloading",
  "log",
  "netdev",
  "resvg 0.44.0",
