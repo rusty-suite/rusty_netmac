@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- Logo : le README affiche maintenant l'icône de l'application ; l'icône de fenêtre illisible est journalisée au lieu d'être silencieusement vide (test ajouté). Icône exe et PNG vérifiés conformes à la charte.
+
 ## [0.2.0] - 2026-11-29
 
 ### Ajouté

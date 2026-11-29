@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/img/logo-app-128.png" alt="Rusty NetMac" width="96"></p>
+
 # Rusty NetMac
 
 Map the local network from the MAC addresses of its devices: maker, deduced type,
