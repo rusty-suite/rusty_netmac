@@ -22,6 +22,8 @@ pub struct ScanResult {
     pub neighbors6: Vec<Neighbor6>,
     /// Serveurs DNS de la carte, internes ou externes.
     pub dns: Vec<DnsServer>,
+    /// Bail DHCP de la carte (absent en adresse fixe).
+    pub dhcp: Option<netinfo::DhcpInfo>,
     /// Date du balayage (affichée et reprise dans les exports).
     pub when: String,
 }
@@ -110,7 +112,8 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     let neighbors6 = netinfo::neighbors6();
     let dns = dns_servers(&net);
-    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, when })));
+    let dhcp = netinfo::dhcp_lease(net.address, &net.id);
+    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, when })));
 }
 
 /// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie),

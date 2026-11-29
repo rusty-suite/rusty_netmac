@@ -83,6 +83,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
 
+        // DHCP
+        title(ui, lang.t("info.dhcp"));
+        ui_kit::card(ui, |ui| match &result.dhcp {
+            Some(d) => {
+                egui::Grid::new("info_dhcp").num_columns(2).spacing([tk::SPACE_4, tk::SPACE_2]).show(ui, |ui| {
+                    for (key, value) in [
+                        ("info.dhcp_server", d.server.map(|s| s.to_string())),
+                        ("info.dhcp_obtained", d.obtained.clone()),
+                        ("info.dhcp_expires", d.expires.clone()),
+                    ] {
+                        ui.label(Text::Label.rich(lang.t(key)).color(tk::TEXT_SECONDARY));
+                        cell(ui, value.unwrap_or_default(), true);
+                        ui.end_row();
+                    }
+                });
+            }
+            None => {
+                ui.label(Text::Body.rich(lang.t("info.no_dhcp")).color(tk::TEXT_SECONDARY));
+            }
+        });
+
         // Table ARP avec noms
         title(ui, lang.tf("info.arp", &[("count", &result.devices.len().to_string())]));
         ui_kit::card(ui, |ui| {
