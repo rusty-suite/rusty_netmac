@@ -21,6 +21,7 @@ fn accent(kind: Option<Kind>) -> egui::Color32 {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    super::target::show(app, ui);
     if state_banners(app, ui) {
         return;
     }
@@ -29,7 +30,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         "map.summary",
         &[
             ("count", &result.devices.len().to_string()),
-            ("network", &format!("{}/{}", result.net.address, result.net.prefix)),
+            ("network", &result.scope),
             ("interface", &result.net.interface),
             ("when", &result.when),
         ],

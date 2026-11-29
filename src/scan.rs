@@ -25,18 +25,70 @@ pub const PROBE_PORTS: [u16; 12] = [22, 53, 80, 139, 443, 445, 554, 631, 3389, 8
 const PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 const WORKERS: usize = 64;
 
-/// Réseau local de l'interface active.
+/// Nature d'une carte réseau, déduite du type système puis du nom (cartes virtuelles).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum AdapterKind {
+    Ethernet,
+    Wifi,
+    /// Carte de machine virtuelle, conteneur, VPN : rarement le réseau voulu.
+    Virtual,
+    Other,
+}
+
+impl AdapterKind {
+    /// Clé de langue du libellé.
+    pub fn key(self) -> &'static str {
+        match self {
+            AdapterKind::Ethernet => "adapter.ethernet",
+            AdapterKind::Wifi => "adapter.wifi",
+            AdapterKind::Virtual => "adapter.virtual",
+            AdapterKind::Other => "adapter.other",
+        }
+    }
+}
+
+/// Fragments de nom (en minuscules) qui trahissent une carte virtuelle.
+const VIRTUAL_HINTS: [&str; 10] =
+    ["vmware", "virtualbox", "vethernet", "hyper-v", "docker", "wsl", "tailscale", "zerotier", "vpn", "tap-"];
+
+/// Type d'une carte à partir de son type système et de ses noms.
+pub fn adapter_kind(if_type: netdev::interface::InterfaceType, names: &[&str]) -> AdapterKind {
+    use netdev::interface::InterfaceType as T;
+    let lower = names.join(" ").to_lowercase();
+    if VIRTUAL_HINTS.iter().any(|h| lower.contains(h)) || matches!(if_type, T::Tunnel | T::Bridge) {
+        return AdapterKind::Virtual;
+    }
+    match if_type {
+        T::Wireless80211 => AdapterKind::Wifi,
+        T::Ethernet | T::Ethernet3Megabit | T::FastEthernetT | T::FastEthernetFx | T::GigabitEthernet => AdapterKind::Ethernet,
+        _ => AdapterKind::Other,
+    }
+}
+
+/// Réseau local d'une interface (une entrée par adresse IPv4).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct LocalNet {
+    /// Identifiant système stable de la carte (sert à mémoriser le choix).
+    pub id: String,
     pub interface: String,
     pub address: Ipv4Addr,
     pub prefix: u8,
     pub mac: Option<Mac>,
     pub gateway: Option<Ipv4Addr>,
     pub gateway_mac: Option<Mac>,
+    pub kind: AdapterKind,
+    /// Interface principale (celle qui porte la route vers Internet).
+    pub is_default: bool,
+    /// Serveurs DNS configurés sur la carte.
+    pub dns: Vec<IpAddr>,
 }
 
 impl LocalNet {
+    /// Clé du choix enregistré : carte + adresse (une carte peut en avoir plusieurs).
+    pub fn key(&self) -> String {
+        format!("{}|{}", self.id, self.address)
+    }
+
     /// Adresses hôtes du sous-réseau (sans réseau ni diffusion), limitées à `MAX_HOSTS`
     /// autour de l'adresse locale.
     pub fn hosts(&self) -> Vec<Ipv4Addr> {
@@ -46,20 +98,50 @@ impl LocalNet {
         let size = 1u32 << (32 - prefix);
         (1..size - 1).map(|i| Ipv4Addr::from(base + i)).filter(|ip| *ip != self.address).collect()
     }
+
+    /// L'adresse est-elle dans le sous-réseau de la carte (donc joignable sans routeur) ?
+    pub fn on_link(&self, ip: Ipv4Addr) -> bool {
+        let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix.min(32)) };
+        u32::from(ip) & mask == u32::from(self.address) & mask
+    }
 }
 
-/// Interface par défaut (celle qui porte la route vers Internet).
-pub fn local_net() -> Option<LocalNet> {
-    let iface = netdev::get_default_interface().ok()?;
-    let net = iface.ipv4.first()?;
-    Some(LocalNet {
-        interface: iface.friendly_name.clone().unwrap_or_else(|| iface.name.clone()),
-        address: net.addr(),
-        prefix: net.prefix_len(),
-        mac: iface.mac_addr.and_then(|m| Mac::parse(&m.to_string())),
-        gateway: iface.gateway.as_ref().and_then(|g| g.ipv4.first().copied()),
-        gateway_mac: iface.gateway.as_ref().and_then(|g| Mac::parse(&g.mac_addr.to_string())).filter(|m| m.0 != [0; 6]),
-    })
+/// Toutes les cartes utilisables : actives, avec une adresse IPv4, sans bouclage ni
+/// adresse auto-attribuée (169.254.x.x). La carte principale vient en premier.
+pub fn local_nets() -> Vec<LocalNet> {
+    let mut nets: Vec<LocalNet> = netdev::get_interfaces()
+        .into_iter()
+        .filter(|i| i.is_up() && !i.is_loopback())
+        .flat_map(|iface| {
+            let names = [iface.name.as_str(), iface.friendly_name.as_deref().unwrap_or(""), iface.description.as_deref().unwrap_or("")];
+            let kind = adapter_kind(iface.if_type, &names);
+            let label = iface.friendly_name.clone().unwrap_or_else(|| iface.name.clone());
+            let gateway = iface.gateway.as_ref().and_then(|g| g.ipv4.first().copied());
+            let gateway_mac = iface.gateway.as_ref().and_then(|g| Mac::parse(&g.mac_addr.to_string())).filter(|m| m.0 != [0; 6]);
+            let mac = iface.mac_addr.and_then(|m| Mac::parse(&m.to_string()));
+            let (id, is_default, dns) = (iface.name.clone(), iface.default, iface.dns_servers.clone());
+            iface
+                .ipv4
+                .into_iter()
+                .filter(|n| !n.addr().is_link_local() && !n.addr().is_loopback())
+                .map(|n| LocalNet {
+                    id: id.clone(),
+                    interface: label.clone(),
+                    address: n.addr(),
+                    prefix: n.prefix_len(),
+                    mac,
+                    gateway,
+                    gateway_mac,
+                    kind,
+                    is_default,
+                    dns: dns.clone(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    // Principale d'abord, puis celles qui ont une passerelle, puis les cartes virtuelles en dernier.
+    nets.sort_by_key(|n| (!n.is_default, n.gateway.is_none(), n.kind == AdapterKind::Virtual));
+    nets
 }
 
 /// Lit la sortie de `arp -a` (Windows ; les en-têtes traduits sont ignorés).
@@ -164,6 +246,25 @@ pub fn reverse_name(ip: Ipv4Addr) -> Option<String> {
 }
 
 #[cfg(test)]
+impl LocalNet {
+    /// Réseau fictif 192.168.1.20/24 pour les tests.
+    pub fn example() -> Self {
+        LocalNet {
+            id: "eth0".into(),
+            interface: "eth0".into(),
+            address: "192.168.1.20".parse().unwrap(),
+            prefix: 24,
+            mac: None,
+            gateway: Some("192.168.1.1".parse().unwrap()),
+            gateway_mac: None,
+            kind: AdapterKind::Ethernet,
+            is_default: true,
+            dns: vec![],
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -172,7 +273,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_interface_and_neighbor_table() {
-        let net = local_net().expect("interface active");
+        let net = local_nets().into_iter().next().expect("interface active");
         assert!(net.prefix > 0 && net.prefix <= 32);
         assert!(!net.hosts().is_empty());
         let table = neighbors();
@@ -200,19 +301,30 @@ mod tests {
 
     #[test]
     fn hosts_skip_network_broadcast_and_self_and_are_capped() {
-        let net = LocalNet {
-            interface: "eth0".into(),
-            address: "192.168.1.20".parse().unwrap(),
-            prefix: 24,
-            mac: None,
-            gateway: None,
-            gateway_mac: None,
-        };
+        let net = LocalNet::example();
         let hosts = net.hosts();
         assert_eq!(hosts.len(), 253);
         assert!(!hosts.contains(&"192.168.1.0".parse().unwrap()));
         assert!(!hosts.contains(&"192.168.1.255".parse().unwrap()));
         let big = LocalNet { prefix: 16, ..net };
         assert_eq!(big.hosts().len() as u32, MAX_HOSTS - 3);
+    }
+
+    #[test]
+    fn adapter_kind_from_type_and_name() {
+        use netdev::interface::InterfaceType as T;
+        assert_eq!(adapter_kind(T::Ethernet, &["Ethernet"]), AdapterKind::Ethernet);
+        assert_eq!(adapter_kind(T::Wireless80211, &["Wi-Fi"]), AdapterKind::Wifi);
+        assert_eq!(adapter_kind(T::Ethernet, &["vEthernet (WSL)"]), AdapterKind::Virtual);
+        assert_eq!(adapter_kind(T::Ethernet, &["VMware Network Adapter"]), AdapterKind::Virtual);
+        assert_eq!(adapter_kind(T::Tunnel, &["x"]), AdapterKind::Virtual);
+        assert_eq!(adapter_kind(T::Unknown, &["x"]), AdapterKind::Other);
+    }
+
+    #[test]
+    fn on_link_follows_the_prefix() {
+        let net = LocalNet::example();
+        assert!(net.on_link("192.168.1.200".parse().unwrap()));
+        assert!(!net.on_link("192.168.2.1".parse().unwrap()));
     }
 }

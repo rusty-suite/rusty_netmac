@@ -187,10 +187,10 @@ mod tests {
             Device { ip: ip.parse().unwrap(), mac, vendor: Some("Maker <&> Co".into()), name: None, ports: [80u16].into_iter().collect(), kind, certain, link }
         };
         let devices = vec![mk("192.168.1.1", "00:11:22:33:44:01", true, false), mk("192.168.1.30", "DA:11:22:33:44:03", false, false)];
-        let net = crate::scan::LocalNet { interface: "eth0".into(), address: "192.168.1.20".parse().unwrap(), prefix: 24, mac: None, gateway: None, gateway_mac: None };
+        let net = crate::scan::LocalNet::example();
         let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", kind: &|k| format!("{k:?}") };
         let lay = layout(&devices, &labels);
-        (ScanResult { net, devices, when: "2026-11-28 12:00".into() }, lay)
+        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, when: "2026-11-28 12:00".into() }, lay)
     }
 
     #[test]

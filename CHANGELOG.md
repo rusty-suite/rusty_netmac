@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Choix du réseau à analyser (page Carte) : connexion principale automatique, carte réseau au choix (nom, adresse/préfixe, type câble / Wi-Fi / virtuelle) ou plage saisie (CIDR ou début-fin, avec validation ; avertissement au-delà d'un /22, refus au-delà d'un /20). Le balayage n'utilise que la cible choisie ; le choix est enregistré dans les réglages.
+
 ### Corrigé
 - Logo : le README affiche maintenant l'icône de l'application ; l'icône de fenêtre illisible est journalisée au lieu d'être silencieusement vide (test ajouté). Icône exe et PNG vérifiés conformes à la charte.
 

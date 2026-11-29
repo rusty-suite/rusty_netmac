@@ -50,7 +50,7 @@ fn save(app: &mut App, kind: Kind) {
         "map.summary",
         &[
             ("count", &result.devices.len().to_string()),
-            ("network", &format!("{}/{}", result.net.address, result.net.prefix)),
+            ("network", &result.scope),
             ("interface", &result.net.interface),
             ("when", &result.when),
         ],
