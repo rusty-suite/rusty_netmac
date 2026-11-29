@@ -113,6 +113,11 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             app.map.offsets.clear();
             app.map.auto_fit = true;
         }
+        if !app.settings.placements.is_empty()
+            && ui_kit::button(ui, &lang.tf("map.place_reset_all", &[("count", &app.settings.placements.len().to_string())]), ButtonKind::Secondary).clicked()
+        {
+            app.clear_placements();
+        }
     });
     if changed {
         app.save_settings();
@@ -211,6 +216,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         canvas.clone().on_hover_text_at_pointer(tip);
     }
     let mut dragged: Option<(String, Vec2)> = None;
+    // Placement demandé (menu ou dépôt) : (MAC de l'appareil, MAC du parent ou `None` pour annuler).
+    let mut place: Option<(String, Option<String>)> = None;
+    let mut node_rects: Vec<(Rect, Option<usize>)> = vec![];
+    let mut dropped: Option<(String, usize)> = None;
     for n in &layout.nodes {
         let r = Rect::from_min_size(to_screen(n.x, n.y), vec2(NODE_W, NODE_H) * zoom);
         if !r.intersects(rect) {
@@ -253,11 +262,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 painter.galley_with_override_text_color(pos2(r.min.x + text_x * zoom, r.min.y + 30.0 * zoom), sub, tk::TEXT_SECONDARY);
             }
         }
+        node_rects.push((r, n.device));
         // Déplacer un cadre ; détails complets au survol (MAC, fabricant, ports).
         let resp = ui.interact(r.intersect(rect), ui.id().with(("node", &n.key)), egui::Sense::click_and_drag());
         if resp.dragged() {
             dragged = Some((n.key.clone(), resp.drag_delta() / zoom));
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if let Some(d) = n.device.and_then(|i| result.devices.get(i)).filter(|d| d.kind != Kind::Router) {
+            // Clic droit : « Placer derrière… » (liste des autres appareils) et annulation.
+            let mac = d.mac.to_string();
+            resp.context_menu(|ui| {
+                ui.menu_button(app.lang.t("map.place_behind"), |ui| {
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for other in result.devices.iter().filter(|o| o.mac != d.mac) {
+                            if ui.button(format!("{} ({})", other.title(), other.ip)).clicked() {
+                                place = Some((mac.clone(), Some(other.mac.to_string())));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                });
+                if app.settings.placements.contains_key(&mac) && ui.button(app.lang.t("map.place_reset")).clicked() {
+                    place = Some((mac.clone(), None));
+                    ui.close_menu();
+                }
+            });
+            // Maj + déposer sur un autre cadre : placer derrière lui (sans Maj, c'est un simple déplacement).
+            if resp.drag_stopped() && ui.input(|i| i.modifiers.shift) {
+                if let Some(i) = n.device {
+                    dropped = Some((n.key.clone(), i));
+                }
+            }
         }
         if let Some(d) = n.device.and_then(|i| result.devices.get(i)) {
             let ports = d.ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
@@ -277,6 +313,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if ports.is_empty() { app.lang.t("devices.no_ports") } else { app.lang.tf("devices.ports", &[("list", &ports)]) }
             ));
         }
+    }
+    if let Some((key, from)) = dropped {
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let target = pointer.and_then(|p| node_rects.iter().find(|(r, dev)| r.contains(p) && dev.is_some() && *dev != Some(from)).and_then(|(_, dev)| *dev));
+        if let (Some(t), Some(child)) = (target, result.devices.get(from)) {
+            if let Some(parent) = result.devices.get(t) {
+                place = Some((child.mac.to_string(), Some(parent.mac.to_string())));
+                app.map.offsets.remove(&key);
+            }
+        }
+    }
+    if let Some((child, parent)) = place {
+        app.set_placement(child, parent);
     }
     if let Some((key, delta)) = dragged {
         let o = app.map.offsets.entry(key).or_insert((0.0, 0.0));

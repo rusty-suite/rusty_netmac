@@ -30,6 +30,9 @@ network_gear = "Network equipment"
 wifi = "Wi-Fi (probable)"
 undetermined = "Wired or Wi-Fi (undetermined)"
 upstream = "Upstream router (double NAT)"
+place_behind = "Place behind..."
+place_reset = "Cancel the manual placement"
+place_reset_all = "Reset placements ({count})"
 
 [kind]
 router = "Router / gateway"
@@ -170,6 +173,7 @@ latency_group = "Same latency profile as a powerline or repeater: probably behin
 same_mac = "Same MAC address for several IP addresses: repeater or ARP proxy"
 proxy_arp = "Answers with the gateway's MAC address: ARP proxy of the router"
 double_nat = "A private router sits before the Internet: double NAT"
+manual = "Placed by you (right-click or Shift+drop)"
 
 [info]
 intro = "What the system knows about this network: gateway, DNS servers, neighbour tables (ARP and IPv6) and names. Read-only, nothing is changed."

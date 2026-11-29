@@ -100,6 +100,8 @@ pub enum Clue {
     ProxyArp,
     /// Un routeur privé se trouve avant Internet : double NAT.
     DoubleNat,
+    /// Placement choisi à la main par l'utilisateur.
+    Manual,
 }
 
 impl Clue {
@@ -118,6 +120,7 @@ impl Clue {
             Clue::SameMac => "clue.same_mac",
             Clue::ProxyArp => "clue.proxy_arp",
             Clue::DoubleNat => "clue.double_nat",
+            Clue::Manual => "clue.manual",
         }
     }
 }
@@ -179,6 +182,39 @@ pub fn link_from_latency(l: &Latency) -> Option<LinkInfo> {
 /// gigue comparable).
 fn same_latency_group(pass: &Latency, d: &Latency) -> bool {
     d.mean_ms >= pass.mean_ms && d.mean_ms <= pass.mean_ms + BEHIND_WINDOW_MS && (d.jitter_ms - pass.jitter_ms).abs() <= BEHIND_JITTER_MS
+}
+
+/// Corrections de l'utilisateur : adresse MAC de l'appareil → adresse MAC de ce derrière quoi
+/// il se trouve. Clé par MAC (et non par IP) : le choix survit aux changements de bail.
+pub type Placements = BTreeMap<String, String>;
+
+/// Applique les placements manuels par-dessus les déductions. Un placement est ignoré si son
+/// parent a disparu, s'il se désigne lui-même, ou s'il ferait une boucle (A derrière B et
+/// B derrière A) ; un parent lui-même placé derrière un autre n'est pas suivi (un seul niveau).
+pub fn apply_placements(devices: &mut [Device], placements: &Placements) {
+    for i in 0..devices.len() {
+        let mac = devices[i].mac.to_string();
+        let Some(parent_mac) = placements.get(&mac) else { continue };
+        if *parent_mac == mac || placements.contains_key(parent_mac) || is_role(&devices[i]) {
+            continue;
+        }
+        let Some(parent_ip) = devices.iter().find(|p| p.mac.to_string() == *parent_mac && p.ip != devices[i].ip).map(|p| p.ip) else { continue };
+        let kind = devices[i].link_info.kind;
+        devices[i].link_info = LinkInfo { kind, confidence: Confidence::Certain, clue: Clue::Manual, behind: Some(parent_ip) };
+    }
+}
+
+/// Lien de chaque appareil : déduction complète ou lien de base seul, puis corrections manuelles.
+/// Rejouable sur un résultat existant (le placement change sans nouveau balayage).
+pub fn recompute(devices: &mut [Device], own: AdapterKind, deduce_links: bool, placements: &Placements) {
+    if deduce_links {
+        deduce(devices, own);
+    } else {
+        for d in devices.iter_mut() {
+            d.link_info = base_link(d, own);
+        }
+    }
+    apply_placements(devices, placements);
 }
 
 /// Rôle fixé (passerelle, cet ordinateur) : jamais réinterprété par les déductions.
@@ -389,5 +425,53 @@ mod tests {
         v[1].extra.latency = lat(1.2, 0.5);
         deduce(&mut v, AdapterKind::Ethernet);
         assert_eq!(v[1].link_info.behind, None);
+    }
+
+    #[test]
+    fn manual_placement_overrides_and_is_keyed_by_mac() {
+        let mut v = vec![
+            dev("192.168.1.1", "00:11:22:33:44:01", None, true, false),
+            dev("192.168.1.31", "00:11:22:33:44:04", Some("devolo AG"), false, false),
+            dev("192.168.1.40", "00:11:22:33:44:07", None, false, false),
+        ];
+        let mut p = Placements::new();
+        p.insert(v[2].mac.to_string(), v[1].mac.to_string());
+        recompute(&mut v, AdapterKind::Ethernet, true, &p);
+        assert_eq!(v[2].link_info.behind, Some("192.168.1.31".parse().unwrap()));
+        assert_eq!(v[2].link_info.clue, Clue::Manual);
+        assert_eq!(v[2].link_info.confidence, Confidence::Certain);
+        // Une IP qui change ne casse pas le placement : la clé est la MAC.
+        v[1].ip = "192.168.1.99".parse().unwrap();
+        recompute(&mut v, AdapterKind::Ethernet, false, &p);
+        assert_eq!(v[2].link_info.behind, Some("192.168.1.99".parse().unwrap()));
+        // Réinitialisation : le placement disparaît.
+        recompute(&mut v, AdapterKind::Ethernet, false, &Placements::new());
+        assert_eq!(v[2].link_info.behind, None);
+    }
+
+    #[test]
+    fn invalid_placements_are_ignored() {
+        let mut v = vec![
+            dev("192.168.1.1", "00:11:22:33:44:01", None, true, false),
+            dev("192.168.1.40", "00:11:22:33:44:07", None, false, false),
+            dev("192.168.1.41", "00:11:22:33:44:08", None, false, false),
+        ];
+        let (a, b) = (v[1].mac.to_string(), v[2].mac.to_string());
+        let mut p = Placements::new();
+        p.insert(a.clone(), a.clone()); // sur lui-même
+        p.insert(b.clone(), "AA:AA:AA:AA:AA:AA".into()); // parent disparu
+        apply_placements(&mut v, &p);
+        assert!(v.iter().all(|d| d.link_info.behind.is_none()));
+        // Boucle : a derrière b et b derrière a.
+        let mut p = Placements::new();
+        p.insert(a.clone(), b.clone());
+        p.insert(b, a);
+        apply_placements(&mut v, &p);
+        assert!(v.iter().all(|d| d.link_info.behind.is_none()));
+        // La passerelle et cet ordinateur ne se placent pas.
+        let mut p = Placements::new();
+        p.insert(v[0].mac.to_string(), v[1].mac.to_string());
+        apply_placements(&mut v, &p);
+        assert!(v[0].link_info.behind.is_none());
     }
 }

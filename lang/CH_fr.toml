@@ -30,6 +30,9 @@ network_gear = "Équipements réseau"
 wifi = "Wi-Fi (probable)"
 undetermined = "Filaire ou Wi-Fi (indéterminé)"
 upstream = "Routeur en amont (double NAT)"
+place_behind = "Placer derrière..."
+place_reset = "Annuler le placement manuel"
+place_reset_all = "Réinitialiser les placements ({count})"
 
 [kind]
 router = "Routeur / passerelle"
@@ -170,6 +173,7 @@ latency_group = "Même profil de latence qu'un CPL ou un répéteur : probableme
 same_mac = "Même adresse MAC pour plusieurs adresses IP : répéteur ou mandataire ARP"
 proxy_arp = "Répond avec l'adresse MAC de la passerelle : mandataire ARP du routeur"
 double_nat = "Un routeur privé précède Internet : double NAT"
+manual = "Placé par vous (clic droit ou Maj + déposer)"
 
 [info]
 intro = "Ce que le système sait de ce réseau : passerelle, serveurs DNS, tables de voisins (ARP et IPv6) et noms. Lecture seule, rien n'est modifié."

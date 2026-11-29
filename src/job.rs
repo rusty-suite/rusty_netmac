@@ -24,6 +24,8 @@ pub struct ScanResult {
     pub dns: Vec<DnsServer>,
     /// Bail DHCP de la carte (absent en adresse fixe).
     pub dhcp: Option<netinfo::DhcpInfo>,
+    /// La déduction de topologie était active à ce balayage (pour rejouer les placements).
+    pub deduced: bool,
     /// Date du balayage (affichée et reprise dans les exports).
     pub when: String,
 }
@@ -34,12 +36,14 @@ pub enum Event {
 }
 
 /// Réglages qui changent ce que fait le balayage.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     /// Lecture du système (TTL) et des noms mDNS / NetBIOS : désactivée par défaut.
     pub os_detect: bool,
     /// Déduction de topologie : plusieurs échos par appareil (latence, gigue) et suivi de route.
     pub deduce: bool,
+    /// Corrections manuelles « placé derrière… », appliquées après les déductions.
+    pub placements: links::Placements,
 }
 
 /// Échos par appareil pour mesurer latence et gigue.
@@ -95,31 +99,26 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     let mut upstream = None;
     if options.os_detect || options.deduce {
         let _ = tx.send(Event::Progress(Progress::Identifying));
-        let hops = measure(&mut devices, net.address, options);
+        let hops = measure(&mut devices, net.address, &options);
         upstream = net.gateway.and_then(|gw| probe::upstream_router(&hops, gw));
     }
     if options.os_detect {
         read_names(&mut devices, net.address);
     }
-    if options.deduce {
-        links::deduce(&mut devices, net.kind);
-    } else {
-        // Sans déduction : lien de base seulement (rôles, type, adresse MAC).
-        for d in devices.iter_mut() {
-            d.link_info = links::base_link(d, net.kind);
-        }
-    }
+    // Déduction complète, ou lien de base seul (rôles, type, MAC) si elle est désactivée ;
+    // les placements manuels de l'utilisateur passent par-dessus.
+    links::recompute(&mut devices, net.kind, options.deduce, &options.placements);
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     let neighbors6 = netinfo::neighbors6();
     let dns = dns_servers(&net);
     let dhcp = netinfo::dhcp_lease(net.address, &net.id);
-    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, when })));
+    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, deduced: options.deduce, when })));
 }
 
 /// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie),
 /// plus le suivi de route vers Internet, menés en même temps. Cet ordinateur est ignoré.
 /// Renvoie les sauts du suivi de route (vide sans déduction).
-fn measure(devices: &mut [Device], own: Ipv4Addr, options: Options) -> Vec<Option<Ipv4Addr>> {
+fn measure(devices: &mut [Device], own: Ipv4Addr, options: &Options) -> Vec<Option<Ipv4Addr>> {
     let ips: Vec<_> = devices.iter().map(|d| d.ip).filter(|ip| *ip != own).collect();
     let count = if options.deduce { PINGS_FOR_LATENCY } else { 1 };
     let (pings, hops) = std::thread::scope(|s| {
@@ -187,7 +186,7 @@ mod tests {
         let nets = scan::local_nets();
         let target = crate::target::resolve(&Default::default(), &nets).expect("cible");
         let (tx, rx) = std::sync::mpsc::channel();
-        run(tx, target, Options { os_detect: true, deduce: true });
+        run(tx, target, Options { os_detect: true, deduce: true, ..Default::default() });
         let result = rx.iter().find_map(|e| if let Event::Done(r) = e { Some(r) } else { None }).unwrap().expect("balayage");
         assert!(!result.devices.is_empty());
         let gw = result.devices.iter().find(|d| d.kind == crate::device::Kind::Router).expect("passerelle");
