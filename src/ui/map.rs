@@ -8,7 +8,8 @@
 use super::state_banners;
 use crate::app::App;
 use crate::device::Kind;
-use crate::topology::{self, ClusterBy, LayoutKind, Offsets, Role, MAX_ZOOM, MIN_ZOOM, NODE_H, NODE_W};
+use crate::icons;
+use crate::topology::{self, ClusterBy, LayoutKind, Offsets, Role, ICON_SPACE, MAX_ZOOM, MIN_ZOOM, NODE_H, NODE_W};
 use egui::{pos2, vec2, Rect, Stroke, Vec2};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
 
@@ -19,6 +20,7 @@ const WHEEL_ZOOM: f32 = 0.0015;
 /// En dessous de ces zooms, on masque d'abord le sous-titre, puis tout le texte.
 const HIDE_SUBTITLE_BELOW: f32 = 0.5;
 const HIDE_TEXT_BELOW: f32 = 0.3;
+const HIDE_ICON_BELOW: f32 = 0.2;
 
 /// État de la vue, conservé d'une image à l'autre (pas enregistré : propre à la session).
 pub struct MapState {
@@ -42,7 +44,7 @@ fn accent(kind: Option<Kind>) -> egui::Color32 {
     match kind {
         Some(Kind::Router) => tk::ACCENT_RUST,
         Some(Kind::ThisComputer) => tk::ACCENT_TEAL,
-        Some(Kind::NetworkGear) => tk::PROGRESS,
+        Some(Kind::NetworkGear) | Some(Kind::Switch) | Some(Kind::Repeater) | Some(Kind::Powerline) => tk::PROGRESS,
         Some(Kind::Phone) | Some(Kind::Iot) => tk::ZONE_STATUS,
         Some(Kind::Unknown) => tk::TEXT_MUTED,
         Some(_) => tk::SUCCESS,
@@ -178,16 +180,34 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if n.role != Role::Group {
             painter.rect_filled(Rect::from_min_size(r.min, vec2(4.0 * zoom, r.height())), 2.0, accent(n.kind));
         }
+        // Icône du type d'appareil (Internet a la sienne ; les en-têtes de groupe n'en ont pas).
+        let glyph = match (n.role, n.kind) {
+            (Role::Internet, _) => Some(icons::INTERNET),
+            (_, Some(kind)) => Some(icons::for_kind(kind)),
+            _ => None,
+        };
+        let text_x = if glyph.is_some() { ICON_SPACE } else { 14.0 };
+        if let Some(g) = glyph {
+            if zoom >= HIDE_ICON_BELOW {
+                painter.text(
+                    pos2(r.min.x + 12.0 * zoom, r.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    g,
+                    rusty_ui::icons::font(22.0 * zoom.clamp(0.5, 1.6)),
+                    accent(n.kind),
+                );
+            }
+        }
         if zoom >= HIDE_TEXT_BELOW {
             let show_sub = !n.subtitle.is_empty() && zoom >= HIDE_SUBTITLE_BELOW;
             let title_y = if show_sub { r.min.y + 19.0 * zoom } else { r.center().y };
             // Une ligne par texte, coupée avec « … » : le cadre garde sa taille.
-            let title = rusty_ui::elided(ui, &n.title, scaled(Text::LabelStrong.font(), zoom), (NODE_W - 24.0) * zoom);
-            let pos = pos2(r.min.x + 14.0 * zoom, title_y - title.size().y / 2.0);
+            let title = rusty_ui::elided(ui, &n.title, scaled(Text::LabelStrong.font(), zoom), (NODE_W - text_x - 10.0) * zoom);
+            let pos = pos2(r.min.x + text_x * zoom, title_y - title.size().y / 2.0);
             painter.galley_with_override_text_color(pos, title, tk::TEXT_PRIMARY);
             if show_sub {
-                let sub = rusty_ui::elided(ui, &n.subtitle, scaled(Text::Caption.font(), zoom), (NODE_W - 24.0) * zoom);
-                painter.galley_with_override_text_color(pos2(r.min.x + 14.0 * zoom, r.min.y + 30.0 * zoom), sub, tk::TEXT_SECONDARY);
+                let sub = rusty_ui::elided(ui, &n.subtitle, scaled(Text::Caption.font(), zoom), (NODE_W - text_x - 10.0) * zoom);
+                painter.galley_with_override_text_color(pos2(r.min.x + text_x * zoom, r.min.y + 30.0 * zoom), sub, tk::TEXT_SECONDARY);
             }
         }
         // Déplacer un cadre ; détails complets au survol (MAC, fabricant, ports).

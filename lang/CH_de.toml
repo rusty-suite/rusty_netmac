@@ -19,6 +19,7 @@ probing = "Adressen werden geprüft: {done} / {total}"
 naming = "Namen werden gesucht..."
 not_yet = "Noch keine Analyse"
 not_yet_text = "Analysieren Sie das Netzwerk, um die verbundenen Geräte zu finden. Administratorrechte sind nicht nötig; die Analyse dauert etwa eine Minute."
+identifying = "System und Namen werden gelesen..."
 
 [map]
 summary = "{count} Gerät(e) in {network} ({interface}), {when}"
@@ -40,6 +41,9 @@ media = "TV / Audio"
 iot = "Vernetztes Gerät"
 network_gear = "Access Point / Switch"
 unknown = "Unbekanntes Gerät"
+switch = "Netzwerk-Switch"
+powerline = "Powerline-Adapter"
+repeater = "WLAN-Repeater"
 
 [devices]
 intro = "Jedes Gerät, das im lokalen Netzwerk geantwortet hat, mit Hersteller (IEEE-Register) und abgeleitetem Typ."
@@ -55,6 +59,7 @@ probable = "{kind} (wahrscheinlich)"
 no_ports = "Kein üblicher Port offen"
 ports = "Offene Ports: {list}"
 limits = "Nicht verwaltete Switches haben keine Adresse und können nicht erkannt werden: Geräte dahinter erscheinen als « unbestimmt ». Telefone verwenden zum Schutz der Privatsphäre oft eine zufällige MAC-Adresse; ihr Hersteller ist dann unbekannt."
+col_os = "System"
 
 [export]
 intro = "Speichern Sie die Karte zum Teilen oder Drucken, oder die vollständige Geräteliste."
@@ -120,3 +125,14 @@ by_kind = "Nach Gerätetyp"
 fit = "An Fenster anpassen"
 reset = "Positionen zurücksetzen"
 hint = "Hintergrund ziehen zum Verschieben, Mausrad zum Zoomen, Kasten ziehen zum Verschieben."
+
+[os]
+unix = "Linux / Android / macOS / iOS"
+windows = "Windows"
+network = "Netzwerkgerät"
+
+[settings]
+os_detect = "Betriebssystem erkennen"
+os_detect_help = "Ein Ping pro Gerät (TTL) und mDNS- / NetBIOS-Namensabfragen. Leicht, nichts Aufdringliches. Standardmässig aus."
+on = "Ein"
+off = "Aus"

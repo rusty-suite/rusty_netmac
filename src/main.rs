@@ -10,10 +10,13 @@
 
 mod app;
 mod device;
+mod icons;
 mod export;
 mod job;
 mod lang;
 mod mac;
+mod names;
+mod probe;
 mod range;
 mod scan;
 mod target;

@@ -19,6 +19,7 @@ pub fn state_banners(app: &App, ui: &mut egui::Ui) -> bool {
                 app.lang.tf("scan.probing", &[("done", &done.to_string()), ("total", &total.to_string())]),
             ),
             Progress::Naming => (1.0, app.lang.t("scan.naming")),
+            Progress::Identifying => (1.0, app.lang.t("scan.identifying")),
         };
         ui_kit::progress_bar(ui, "scan_progress", fraction, &label, &format!("{:.0} %", fraction * 100.0), &[]);
     } else if app.scanning() {

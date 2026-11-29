@@ -9,6 +9,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 ## [Non publié]
 
 ### Ajouté
+- Icônes par type d'appareil (routeur, switch, CPL, ordinateur, téléphone, imprimante, NAS, caméra, TV, objet connecté, répéteur…) sur le schéma et dans les exports PNG, PDF et SVG (police Phosphor intégrée).
+- Nouveaux types déduits du fabricant (registre OUI) : switch, adaptateur CPL ; type « répéteur Wi-Fi » prêt pour la déduction de topologie.
+- Réglage « Détecter le système d'exploitation » (désactivé par défaut) : un ping par appareil (TTL), noms mDNS et NetBIOS ; colonne « Système » dans la liste. Rien d'intrusif, pas de balayage agressif.
 - Schéma interactif : il occupe toute la place disponible et s'ajuste au redimensionnement ou au plein écran ; glisser le fond pour déplacer la vue, molette pour zoomer, glisser un cadre pour le déplacer (boutons « Ajuster à la fenêtre » et « Réinitialiser les positions »).
 - Quatre modes d'affichage au choix, mémorisés : arbre, regroupements (par sous-réseau, fabricant ou type d'appareil), radial, grille. Les exports PNG, PDF, SVG et Markdown suivent le mode choisi et les cadres déplacés.
 - Choix du réseau à analyser (page Carte) : connexion principale automatique, carte réseau au choix (nom, adresse/préfixe, type câble / Wi-Fi / virtuelle) ou plage saisie (CIDR ou début-fin, avec validation ; avertissement au-delà d'un /22, refus au-delà d'un /20). Le balayage n'utilise que la cible choisie ; le choix est enregistré dans les réglages.

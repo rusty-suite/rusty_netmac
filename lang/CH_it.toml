@@ -19,6 +19,7 @@ probing = "Verifica degli indirizzi: {done} / {total}"
 naming = "Ricerca dei nomi..."
 not_yet = "Nessuna analisi per ora"
 not_yet_text = "Analizza la rete per trovare i dispositivi collegati. Non servono diritti di amministratore; l'analisi richiede circa un minuto."
+identifying = "Lettura di sistema e nomi..."
 
 [map]
 summary = "{count} dispositivo/i su {network} ({interface}), {when}"
@@ -40,6 +41,9 @@ media = "TV / audio"
 iot = "Oggetto connesso"
 network_gear = "Access point / switch"
 unknown = "Dispositivo sconosciuto"
+switch = "Switch di rete"
+powerline = "Adattatore powerline"
+repeater = "Ripetitore Wi-Fi"
 
 [devices]
 intro = "Ogni dispositivo che ha risposto sulla rete locale, con il produttore (registro IEEE) e il tipo dedotto."
@@ -55,6 +59,7 @@ probable = "{kind} (probabile)"
 no_ports = "Nessuna porta comune aperta"
 ports = "Porte aperte: {list}"
 limits = "Gli switch non gestiti non hanno indirizzo e non possono essere rilevati: i dispositivi collegati dietro appaiono « indeterminati ». I telefoni usano spesso un indirizzo MAC casuale per la privacy: il loro produttore è quindi sconosciuto."
+col_os = "Sistema"
 
 [export]
 intro = "Salva la mappa per condividerla o stamparla, oppure l'elenco completo dei dispositivi."
@@ -120,3 +125,14 @@ by_kind = "Per tipo di dispositivo"
 fit = "Adatta alla finestra"
 reset = "Reimposta le posizioni"
 hint = "Trascina lo sfondo per spostare, rotella per lo zoom, trascina un riquadro per spostarlo."
+
+[os]
+unix = "Linux / Android / macOS / iOS"
+windows = "Windows"
+network = "Apparato di rete"
+
+[settings]
+os_detect = "Rileva il sistema operativo"
+os_detect_help = "Un ping per dispositivo (TTL) e richieste di nome mDNS / NetBIOS. Leggero, nulla di invasivo. Disattivato per impostazione predefinita."
+on = "Attivo"
+off = "Disattivo"

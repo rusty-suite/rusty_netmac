@@ -5,8 +5,9 @@
 //! est intégrée pour un rendu identique sur toutes les machines.
 
 use crate::device::Kind;
+use crate::icons;
 use crate::job::ScanResult;
-use crate::topology::{Layout, Role, NODE_H, NODE_W};
+use crate::topology::{Layout, Role, ICON_SPACE, NODE_H, NODE_W};
 use std::sync::Arc;
 
 const FONT_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
@@ -21,7 +22,7 @@ fn accent(kind: Option<Kind>) -> &'static str {
     match kind {
         Some(Kind::Router) => "#F97316",
         Some(Kind::ThisComputer) => "#14B8A6",
-        Some(Kind::NetworkGear) => "#38BDF8",
+        Some(Kind::NetworkGear) | Some(Kind::Switch) | Some(Kind::Repeater) | Some(Kind::Powerline) => "#38BDF8",
         Some(Kind::Phone) | Some(Kind::Iot) => "#A78BFA",
         Some(Kind::Unknown) => "#94A3B8",
         Some(_) => "#22C55E",
@@ -71,18 +72,35 @@ pub fn svg(layout: &Layout, title: &str, subtitle: &str) -> String {
         if n.role != Role::Group {
             s.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"4\" height=\"{NODE_H}\" rx=\"2\" fill=\"{}\"/>\n", n.x, n.y, accent(n.kind)));
         }
+        let glyph = match (n.role, n.kind) {
+            (Role::Internet, _) => Some(icons::INTERNET),
+            (_, Some(kind)) => Some(icons::for_kind(kind)),
+            _ => None,
+        };
+        let text_x = if let Some(g) = glyph {
+            s.push_str(&format!(
+                "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"22\" fill=\"{}\">{g}</text>\n",
+                n.x + 12.0,
+                n.y + NODE_H / 2.0 + 8.0,
+                icons::SVG_FAMILY,
+                accent(n.kind)
+            ));
+            ICON_SPACE
+        } else {
+            14.0
+        };
         let ty = if n.subtitle.is_empty() { n.y + NODE_H / 2.0 + 5.0 } else { n.y + 22.0 };
         s.push_str(&format!(
             "<text x=\"{}\" y=\"{ty}\" font-size=\"13\" font-weight=\"600\" fill=\"#0F172A\">{}</text>\n",
-            n.x + 14.0,
-            xml(&fit(&n.title, 26))
+            n.x + text_x,
+            xml(&fit(&n.title, if glyph.is_some() { 21 } else { 26 }))
         ));
         if !n.subtitle.is_empty() {
             s.push_str(&format!(
                 "<text x=\"{}\" y=\"{}\" font-size=\"11\" fill=\"#475569\">{}</text>\n",
-                n.x + 14.0,
+                n.x + text_x,
                 n.y + 40.0,
-                xml(&fit(&n.subtitle, 32))
+                xml(&fit(&n.subtitle, if glyph.is_some() { 26 } else { 32 }))
             ));
         }
     }
@@ -99,6 +117,7 @@ macro_rules! parse_svg {
         let db = Arc::make_mut(&mut opt.fontdb);
         db.load_font_data(FONT_REGULAR.to_vec());
         db.load_font_data(FONT_SEMIBOLD.to_vec());
+        db.load_font_data(icons::font_bytes().to_vec());
         u::Tree::from_str($svg, &opt).map_err(|e| e.to_string())
     }};
 }
@@ -184,7 +203,7 @@ mod tests {
         let mk = |ip: &str, mac: &str, gw: bool, me: bool| {
             let mac = Mac::parse(mac).unwrap();
             let (kind, certain, link) = classify(&mac, None, &Default::default(), gw, me);
-            Device { ip: ip.parse().unwrap(), mac, vendor: Some("Maker <&> Co".into()), name: None, ports: [80u16].into_iter().collect(), kind, certain, link }
+            Device { ip: ip.parse().unwrap(), mac, vendor: Some("Maker <&> Co".into()), name: None, ports: [80u16].into_iter().collect(), kind, certain, link, extra: Default::default() }
         };
         let devices = vec![mk("192.168.1.1", "00:11:22:33:44:01", true, false), mk("192.168.1.30", "DA:11:22:33:44:03", false, false)];
         let net = crate::scan::LocalNet::example();

@@ -19,6 +19,7 @@ probing = "Vérification des adresses : {done} / {total}"
 naming = "Recherche des noms..."
 not_yet = "Aucune analyse pour l'instant"
 not_yet_text = "Analysez le réseau pour trouver les appareils qui y sont connectés. Aucun droit administrateur n'est nécessaire ; l'analyse prend environ une minute."
+identifying = "Lecture du système et des noms..."
 
 [map]
 summary = "{count} appareil(s) sur {network} ({interface}), {when}"
@@ -40,6 +41,9 @@ media = "TV / audio"
 iot = "Objet connecté"
 network_gear = "Point d'accès / switch"
 unknown = "Appareil inconnu"
+switch = "Switch réseau"
+powerline = "Adaptateur CPL"
+repeater = "Répéteur Wi-Fi"
 
 [devices]
 intro = "Chaque appareil qui a répondu sur le réseau local, avec son fabricant (registre IEEE) et son type déduit."
@@ -55,6 +59,7 @@ probable = "{kind} (probable)"
 no_ports = "Aucun port courant ouvert"
 ports = "Ports ouverts : {list}"
 limits = "Les switchs non administrables n'ont pas d'adresse et ne peuvent pas être détectés : les appareils situés derrière apparaissent « indéterminés ». Les téléphones utilisent souvent une adresse MAC aléatoire par confidentialité : leur fabricant est alors inconnu."
+col_os = "Système"
 
 [export]
 intro = "Enregistrez la carte pour la partager ou l'imprimer, ou la liste complète des appareils."
@@ -120,3 +125,14 @@ by_kind = "Par type d'appareil"
 fit = "Ajuster à la fenêtre"
 reset = "Réinitialiser les positions"
 hint = "Glisser le fond pour déplacer, molette pour zoomer, glisser un cadre pour le déplacer."
+
+[os]
+unix = "Linux / Android / macOS / iOS"
+windows = "Windows"
+network = "Équipement réseau"
+
+[settings]
+os_detect = "Détecter le système d'exploitation"
+os_detect_help = "Un ping par appareil (TTL) et des requêtes de nom mDNS / NetBIOS. Léger, rien d'intrusif. Désactivé par défaut."
+on = "Activé"
+off = "Désactivé"
