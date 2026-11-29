@@ -3,6 +3,7 @@
 pub mod devices;
 pub mod export_page;
 pub mod map;
+pub mod target;
 
 use crate::app::App;
 use crate::scan::Progress;
@@ -24,7 +25,9 @@ pub fn state_banners(app: &App, ui: &mut egui::Ui) -> bool {
         ui_kit::banner(ui, Tone::Info, &app.lang.t("scan.starting"), None);
     }
     if let Some(key) = app.error {
-        ui_kit::banner(ui, Tone::Error, &app.lang.t(key), Some(&app.lang.t("error.no_network_text")));
+        // Le conseil « branchez-vous » ne vaut que pour l'absence de réseau, pas pour une saisie invalide.
+        let help = (key == "error.no_network").then(|| app.lang.t("error.no_network_text"));
+        ui_kit::banner(ui, Tone::Error, &app.lang.t(key), help.as_deref());
         return true;
     }
     if app.result.is_none() {

@@ -2,7 +2,8 @@
 
 use crate::job::{self, Event, ScanResult};
 use crate::lang::{self, Lang};
-use crate::scan::Progress;
+use crate::scan::{self, LocalNet, Progress};
+use crate::target::{self, TargetChoice};
 use crate::topology::{self, Labels, Layout};
 use rusty_core::settings::CommonSettings;
 use rusty_core::update::{self, Release};
@@ -26,6 +27,9 @@ pub fn user_agent() -> String {
 pub struct Settings {
     #[serde(default)]
     pub common: CommonSettings,
+    /// Réseau à analyser : carte principale, carte au choix ou plage manuelle.
+    #[serde(default)]
+    pub target: TargetChoice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +65,8 @@ pub struct App {
     args_rx: Receiver<Vec<String>>,
 
     pub section: Section,
+    /// Cartes réseau disponibles (relues au démarrage, au rafraîchissement et à chaque balayage).
+    pub nets: Vec<LocalNet>,
     pub result: Option<ScanResult>,
     pub error: Option<&'static str>,
     pub progress: Option<Progress>,
@@ -100,6 +106,7 @@ impl App {
             install_rx: None,
             args_rx,
             section: Section::Map,
+            nets: scan::local_nets(),
             result: None,
             error: None,
             progress: None,
@@ -120,8 +127,16 @@ impl App {
         if self.scanning() {
             return;
         }
+        self.nets = scan::local_nets();
+        let resolved = match target::resolve(&self.settings.target, &self.nets) {
+            Ok(r) => r,
+            Err(e) => {
+                self.error = Some(e.key());
+                return;
+            }
+        };
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || job::run(tx));
+        std::thread::spawn(move || job::run(tx, resolved));
         self.scan_rx = Some(rx);
         self.error = None;
         self.progress = None;

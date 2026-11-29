@@ -14,7 +14,9 @@ mod export;
 mod job;
 mod lang;
 mod mac;
+mod range;
 mod scan;
+mod target;
 mod topology;
 mod ui;
 

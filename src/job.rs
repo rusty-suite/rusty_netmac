@@ -3,12 +3,15 @@
 
 use crate::device::{classify, Device};
 use crate::scan::{self, LocalNet, Progress};
-use std::net::Ipv4Addr;
+use crate::target::Resolved;
+use std::collections::HashSet;
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ScanResult {
     pub net: LocalNet,
+    /// Réseau ou plage balayé (affiché et repris dans les exports).
+    pub scope: String,
     pub devices: Vec<Device>,
     /// Date du balayage (affichée et reprise dans les exports).
     pub when: String,
@@ -19,11 +22,9 @@ pub enum Event {
     Done(Result<ScanResult, &'static str>),
 }
 
-pub fn run(tx: Sender<Event>) {
-    let Some(net) = scan::local_net() else {
-        let _ = tx.send(Event::Done(Err("error.no_network")));
-        return;
-    };
+/// Balaie la cible choisie (carte ou plage) et rien d'autre.
+pub fn run(tx: Sender<Event>, target: Resolved) {
+    let Resolved { net, hosts, scope, .. } = target;
     let (ptx, prx) = std::sync::mpsc::channel();
     let forward = {
         let tx = tx.clone();
@@ -33,14 +34,15 @@ pub fn run(tx: Sender<Event>) {
             }
         })
     };
-    let open = scan::sweep(&net.hosts(), &ptx);
+    let open = scan::sweep(&hosts, &ptx);
     let _ = ptx.send(Progress::Naming);
     drop(ptx);
     let _ = forward.join();
 
     let mut table = scan::neighbors();
-    // Les entrées hors du sous-réseau (autres interfaces) ne font pas partie du schéma.
-    let in_net = |ip: &Ipv4Addr| net.hosts().contains(ip) || Some(*ip) == net.gateway;
+    // Les entrées hors de la cible (autres interfaces) ne font pas partie du schéma.
+    let scanned: HashSet<_> = hosts.into_iter().collect();
+    let in_net = |ip: &std::net::Ipv4Addr| scanned.contains(ip) || Some(*ip) == net.gateway;
     table.retain(|(ip, _)| in_net(ip));
     if let Some(mac) = net.mac {
         table.push((net.address, mac));
@@ -67,5 +69,5 @@ pub fn run(tx: Sender<Event>) {
         })
         .collect();
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-    let _ = tx.send(Event::Done(Ok(ScanResult { net, devices, when })));
+    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, when })));
 }
