@@ -2,6 +2,7 @@
 //! noms, types déduits.
 
 use crate::device::{classify, Device, Os};
+use crate::netinfo::{self, DnsServer, Neighbor6};
 use crate::{links, names, probe};
 use crate::scan::{self, LocalNet, Progress};
 use crate::target::Resolved;
@@ -17,6 +18,10 @@ pub struct ScanResult {
     pub devices: Vec<Device>,
     /// Routeur privé entre la passerelle et Internet (double NAT), si le suivi de route en a vu un.
     pub upstream: Option<Ipv4Addr>,
+    /// Voisins IPv6 connus du système (NDP).
+    pub neighbors6: Vec<Neighbor6>,
+    /// Serveurs DNS de la carte, internes ou externes.
+    pub dns: Vec<DnsServer>,
     /// Date du balayage (affichée et reprise dans les exports).
     pub when: String,
 }
@@ -103,7 +108,9 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
         }
     }
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, when })));
+    let neighbors6 = netinfo::neighbors6();
+    let dns = dns_servers(&net);
+    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, when })));
 }
 
 /// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie),
@@ -147,6 +154,24 @@ fn read_names(devices: &mut [Device], own: Ipv4Addr) {
     }
 }
 
+/// Serveurs DNS de la carte avec leur position (interne ou non) et leur nom inverse.
+fn dns_servers(net: &LocalNet) -> Vec<DnsServer> {
+    // Adresses de cet ordinateur, toutes cartes confondues : un DNS « local » peut être
+    // porté par une autre carte (résolveur du système).
+    let local: Vec<_> = scan::local_nets()
+        .iter()
+        .flat_map(|n| std::iter::once(std::net::IpAddr::V4(n.address)).chain(n.ipv6.iter().map(|a| std::net::IpAddr::V6(*a))).collect::<Vec<_>>())
+        .collect();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = net.dns.iter().map(|addr| s.spawn(move || scan::reverse_addr(*addr))).collect();
+        net.dns
+            .iter()
+            .zip(handles)
+            .map(|(addr, h)| DnsServer { addr: *addr, kind: netinfo::classify_dns(*addr, net.gateway, &local), name: h.join().ok().flatten() })
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,7 +191,15 @@ mod tests {
         assert_eq!(gw.link_info.confidence, links::Confidence::Certain);
         let measured = result.devices.iter().filter(|d| d.extra.latency.is_some()).count();
         let kinds: Vec<_> = result.devices.iter().map(|d| d.link_info.kind).collect();
-        println!("appareils={} mesures={} liens={:?} double_nat={}", result.devices.len(), measured, kinds, result.upstream.is_some());
+        println!(
+            "appareils={} mesures={} liens={:?} double_nat={} dns={:?} voisins_ipv6={}",
+            result.devices.len(),
+            measured,
+            kinds,
+            result.upstream.is_some(),
+            result.dns.iter().map(|d| d.kind).collect::<Vec<_>>(),
+            result.neighbors6.len()
+        );
         assert!(measured > 0);
     }
 }

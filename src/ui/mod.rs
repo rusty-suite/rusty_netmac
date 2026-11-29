@@ -2,6 +2,7 @@
 
 pub mod devices;
 pub mod export_page;
+pub mod info;
 pub mod map;
 pub mod target;
 

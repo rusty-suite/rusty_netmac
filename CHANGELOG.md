@@ -9,6 +9,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 ## [Non publié]
 
 ### Ajouté
+- Page « Infos réseau » : passerelle, serveurs DNS avec décision interne / externe (passerelle, cet ordinateur ou adresse privée = interne), table ARP avec noms (DNS inverse PTR, mDNS, NetBIOS), voisins IPv6 (NDP : `netsh` sous Windows, `ip -6 neigh` sous Linux). Repris dans le rapport Markdown et le JSON. Non fait : DHCP.
 - Liens typés : câble, Wi-Fi, CPL ou inconnu, avec couleur par nature (légende sur l'écran et dans les exports). Un lien déduit est en pointillés et son info-bulle donne la nature, le niveau de confiance et l'indice utilisé.
 - Déduction de topologie légère et sûre (réglage « Déduire la topologie », actif par défaut, ICMP seulement) : adaptateurs CPL d'après le fabricant, adresse MAC aléatoire (Wi-Fi), latence et gigue de cinq échos (Wi-Fi, câble, saut CPL ou répéteur), appareils au profil de latence d'un CPL ou répéteur rattachés à lui, même MAC pour plusieurs IP (répéteur ou mandataire ARP), suivi de route court vers une adresse publique pour repérer un double NAT (routeur en amont affiché). Non fait : écoute de trames (LLDP, CDP, HomePlug AV), qui exige Npcap ou les droits root.
 - Icônes par type d'appareil (routeur, switch, CPL, ordinateur, téléphone, imprimante, NAS, caméra, TV, objet connecté, répéteur…) sur le schéma et dans les exports PNG, PDF et SVG (police Phosphor intégrée).
