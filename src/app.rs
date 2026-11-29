@@ -43,6 +43,9 @@ pub struct Settings {
     /// Déduction de topologie (échos répétés, suivi de route) : activée par défaut, ICMP seulement.
     #[serde(default = "default_true")]
     pub deduce_topology: bool,
+    /// Corrections « placé derrière… » (MAC de l'appareil → MAC du parent), rejouées à chaque balayage.
+    #[serde(default)]
+    pub placements: crate::links::Placements,
 }
 
 fn default_true() -> bool {
@@ -58,6 +61,7 @@ impl Default for Settings {
             cluster_by: Default::default(),
             os_detect: false,
             deduce_topology: true,
+            placements: Default::default(),
         }
     }
 }
@@ -171,7 +175,7 @@ impl App {
             }
         };
         let (tx, rx) = mpsc::channel();
-        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology };
+        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology, placements: self.settings.placements.clone() };
         std::thread::spawn(move || job::run(tx, resolved, options));
         self.scan_rx = Some(rx);
         self.error = None;
@@ -215,6 +219,29 @@ impl App {
             tip.push_str(&l.tf("link.behind", &[("ip", &ip.to_string())]));
         }
         tip
+    }
+
+    /// Place `child` derrière `parent` (adresses MAC), ou retire le placement si `parent` est `None`.
+    /// Le résultat affiché est recalculé tout de suite, sans nouveau balayage.
+    pub fn set_placement(&mut self, child: String, parent: Option<String>) {
+        match parent {
+            Some(p) => self.settings.placements.insert(child.clone(), p),
+            None => self.settings.placements.remove(&child),
+        };
+        self.reapply_placements();
+    }
+
+    /// Efface toutes les corrections manuelles.
+    pub fn clear_placements(&mut self) {
+        self.settings.placements.clear();
+        self.reapply_placements();
+    }
+
+    fn reapply_placements(&mut self) {
+        self.save_settings();
+        if let Some(r) = &mut self.result {
+            crate::links::recompute(&mut r.devices, r.net.kind, r.deduced, &self.settings.placements);
+        }
     }
 
     pub fn save_settings(&self) {

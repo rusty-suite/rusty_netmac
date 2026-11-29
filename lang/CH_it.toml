@@ -30,6 +30,9 @@ network_gear = "Apparati di rete"
 wifi = "Wi-Fi (probabile)"
 undetermined = "Cavo o Wi-Fi (indeterminato)"
 upstream = "Router a monte (doppio NAT)"
+place_behind = "Posiziona dietro..."
+place_reset = "Annulla il posizionamento manuale"
+place_reset_all = "Reimposta i posizionamenti ({count})"
 
 [kind]
 router = "Router / gateway"
@@ -170,6 +173,7 @@ latency_group = "Stesso profilo di latenza di un powerline o ripetitore: probabi
 same_mac = "Stesso indirizzo MAC per più indirizzi IP: ripetitore o proxy ARP"
 proxy_arp = "Risponde con il MAC del gateway: proxy ARP del router"
 double_nat = "Un router privato precede Internet: doppio NAT"
+manual = "Posizionato da te (clic destro o Maiusc + rilascia)"
 
 [info]
 intro = "Ciò che il sistema sa di questa rete: gateway, server DNS, tabelle dei vicini (ARP e IPv6) e nomi. Sola lettura, nulla viene modificato."

@@ -9,6 +9,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 ## [Non publié]
 
 ### Ajouté
+- Placement manuel « Placer derrière… » (clic droit sur un appareil, ou Maj + déposer sur un autre cadre) : la correction est mémorisée par adresse MAC dans les réglages, rejouée à chaque balayage, annulable par appareil ou globalement (bouton « Réinitialiser les placements »).
 - Page « Infos réseau » : passerelle, serveurs DNS avec décision interne / externe (passerelle, cet ordinateur ou adresse privée = interne), table ARP avec noms (DNS inverse PTR, mDNS, NetBIOS), voisins IPv6 (NDP : `netsh` sous Windows, `ip -6 neigh` sous Linux). Repris dans le rapport Markdown et le JSON. Bail DHCP (serveur, bail obtenu / expire) lu via WMI sous Windows et nmcli sous Linux.
 - Liens typés : câble, Wi-Fi, CPL ou inconnu, avec couleur par nature (légende sur l'écran et dans les exports). Un lien déduit est en pointillés et son info-bulle donne la nature, le niveau de confiance et l'indice utilisé.
 - Déduction de topologie légère et sûre (réglage « Déduire la topologie », actif par défaut, ICMP seulement) : adaptateurs CPL d'après le fabricant, adresse MAC aléatoire (Wi-Fi), latence et gigue de cinq échos (Wi-Fi, câble, saut CPL ou répéteur), appareils au profil de latence d'un CPL ou répéteur rattachés à lui, même MAC pour plusieurs IP (répéteur ou mandataire ARP), suivi de route court vers une adresse publique pour repérer un double NAT (routeur en amont affiché). Non fait : écoute de trames (LLDP, CDP, HomePlug AV), qui exige Npcap ou les droits root.

@@ -30,6 +30,9 @@ network_gear = "Netzwerkgeräte"
 wifi = "WLAN (wahrscheinlich)"
 undetermined = "Kabel oder WLAN (unbestimmt)"
 upstream = "Vorgelagerter Router (doppeltes NAT)"
+place_behind = "Dahinter platzieren..."
+place_reset = "Manuelle Platzierung aufheben"
+place_reset_all = "Platzierungen zurücksetzen ({count})"
 
 [kind]
 router = "Router / Gateway"
@@ -170,6 +173,7 @@ latency_group = "Gleiches Latenzprofil wie ein Powerline-Adapter oder Repeater: 
 same_mac = "Gleiche MAC-Adresse für mehrere IP-Adressen: Repeater oder ARP-Proxy"
 proxy_arp = "Antwortet mit der MAC-Adresse des Gateways: ARP-Proxy des Routers"
 double_nat = "Ein privater Router liegt vor dem Internet: doppeltes NAT"
+manual = "Von Ihnen platziert (Rechtsklick oder Umschalt + Ablegen)"
 
 [info]
 intro = "Was das System über dieses Netzwerk weiss: Gateway, DNS-Server, Nachbartabellen (ARP und IPv6) und Namen. Nur lesend, nichts wird geändert."
