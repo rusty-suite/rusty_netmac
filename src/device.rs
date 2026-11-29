@@ -115,6 +115,16 @@ pub struct Extras {
     pub netbios: Option<String>,
     /// Latence et gigue de quelques échos (déduction de topologie).
     pub latency: Option<Latency>,
+    /// Voisin LLDP / CDP : cet appareil est raccordé directement à la carte (écoute passive).
+    pub neighbor: Option<crate::passive::Neighbor>,
+    /// Trames de gestion CPL émises par cet appareil (écoute passive).
+    pub powerline: bool,
+    /// Nom annoncé par l'appareil (DHCP, mDNS), vu en écoute passive.
+    pub announced: Option<String>,
+    /// Modèle ou produit annoncé (mDNS, SSDP).
+    pub model: Option<String>,
+    /// Classe de fabricant DHCP (option 60).
+    pub vendor_class: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -140,6 +150,7 @@ impl Device {
             .clone()
             .or_else(|| self.extra.mdns.clone())
             .or_else(|| self.extra.netbios.clone())
+            .or_else(|| self.extra.announced.clone())
             .or_else(|| self.vendor.clone())
             .unwrap_or_else(|| self.ip.to_string())
     }

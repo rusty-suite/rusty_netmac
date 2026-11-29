@@ -28,8 +28,9 @@ Part of the **Rusty Suite**.
 
 Light and read-only: ICMP echoes, ARP / NDP tables and DNS-level lookups only. Optional
 settings: operating-system detection (TTL, mDNS / NetBIOS names; off by default) and
-topology deduction (latency, repeater / powerline hints, double NAT). Passive frame
-capture (LLDP, CDP, HomePlug AV) is not implemented: it needs Npcap or root rights.
+topology deduction (latency, repeater / powerline hints, double NAT). Optional passive
+frame listening (LLDP, CDP, HomePlug AV, DHCP, mDNS, SSDP; off by default, listen-only) loads
+Npcap / libpcap at run time if installed; the app works without it.
 
 ## What cannot be known (and is shown as such)
 

@@ -14,7 +14,7 @@ use rusty_ui::{self as ui_kit, Tone};
 /// n'a rien d'autre à montrer.
 pub fn state_banners(app: &App, ui: &mut egui::Ui) -> bool {
     if let Some(p) = &app.progress {
-        let stages = scan::stages(app.settings.os_detect, app.settings.deduce_topology);
+        let stages = scan::stages(app.settings.os_detect, app.settings.deduce_topology, app.settings.capture);
         let rank = p.rank();
         // Fraction : étapes terminées + avancement de l'étape ARP (la seule mesurable).
         let within = match p {

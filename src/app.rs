@@ -3,6 +3,8 @@
 use crate::job::{self, Event, ScanResult};
 use crate::lang::{self, Lang};
 use crate::scan::{self, LocalNet, Progress};
+use crate::passive;
+use crate::privilege;
 use crate::target::{self, TargetChoice};
 use crate::topology::{self, ClusterBy, Labels, Layout, LayoutKind};
 use crate::ui::map::MapState;
@@ -43,6 +45,16 @@ pub struct Settings {
     /// Déduction de topologie (échos répétés, suivi de route) : activée par défaut, ICMP seulement.
     #[serde(default = "default_true")]
     pub deduce_topology: bool,
+    /// Écoute passive de trames (LLDP, CDP, CPL, DHCP, mDNS, SSDP) : désactivée par défaut,
+    /// demande Npcap (Windows) ou libpcap et des droits (Linux). Rien n'est émis ni enregistré.
+    #[serde(default)]
+    pub capture: bool,
+    /// Durée de l'écoute (secondes).
+    #[serde(default = "default_capture_seconds")]
+    pub capture_seconds: u32,
+    /// Mode promiscuité (voir les trames d'autres appareils) : désactivé par défaut.
+    #[serde(default)]
+    pub capture_promisc: bool,
     /// Corrections « placé derrière… » (MAC de l'appareil → MAC du parent), rejouées à chaque balayage.
     #[serde(default)]
     pub placements: crate::links::Placements,
@@ -50,6 +62,10 @@ pub struct Settings {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_capture_seconds() -> u32 {
+    passive::DEFAULT_SECONDS
 }
 
 impl Default for Settings {
@@ -61,6 +77,9 @@ impl Default for Settings {
             cluster_by: Default::default(),
             os_detect: false,
             deduce_topology: true,
+            capture: false,
+            capture_seconds: default_capture_seconds(),
+            capture_promisc: false,
             placements: Default::default(),
         }
     }
@@ -111,6 +130,16 @@ pub struct App {
     pub error: Option<&'static str>,
     pub progress: Option<Progress>,
     scan_rx: Option<Receiver<Event>>,
+    /// État de la capture passive, relu à chaque ouverture des Paramètres (Npcap peut être
+    /// installé entre-temps) : bibliothèque présente, droits élevés.
+    capture_env: Option<CaptureEnv>,
+}
+
+/// Ce que la fenêtre Paramètres sait de l'environnement de capture.
+#[derive(Clone, Copy)]
+struct CaptureEnv {
+    library: bool,
+    elevated: bool,
 }
 
 impl App {
@@ -153,6 +182,7 @@ impl App {
             error: None,
             progress: None,
             scan_rx: None,
+            capture_env: None,
         };
         if let Some(v) = rolled_back {
             let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
@@ -178,7 +208,8 @@ impl App {
             }
         };
         let (tx, rx) = mpsc::channel();
-        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology, placements: self.settings.placements.clone() };
+        let capture = self.settings.capture.then_some(passive::Options { seconds: self.settings.capture_seconds, promiscuous: self.settings.capture_promisc });
+        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology, placements: self.settings.placements.clone(), capture };
         std::thread::spawn(move || job::run(tx, resolved, options));
         self.scan_rx = Some(rx);
         self.error = None;
@@ -244,6 +275,16 @@ impl App {
         self.save_settings();
         if let Some(r) = &mut self.result {
             crate::links::recompute(&mut r.devices, r.net.kind, r.deduced, &self.settings.placements);
+        }
+    }
+
+    /// Relance avec droits élevés, sur clic de l'utilisateur seulement.
+    pub fn relaunch_elevated(&mut self, ctx: &egui::Context) {
+        match privilege::relaunch_elevated() {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(_) => {
+                self.toasts.push(Tone::Warning, self.lang.t("capture.admin_refused"), String::new());
+            }
         }
     }
 
@@ -405,6 +446,15 @@ impl App {
         let mut os_detect = self.settings.os_detect;
         let mut deduce = self.settings.deduce_topology;
         let mut check_now = false;
+        let (mut capture, mut capture_secs, mut promisc) = (self.settings.capture, self.settings.capture_seconds, self.settings.capture_promisc);
+        let mut relaunch = false;
+        // Lecture de l'environnement seulement fenêtre ouverte (lancer `net session` coûte).
+        if !show_settings {
+            self.capture_env = None;
+        } else if self.capture_env.is_none() {
+            self.capture_env = Some(CaptureEnv { library: passive::available(), elevated: privilege::is_elevated() });
+        }
+        let env = self.capture_env;
         let checking = self.manual_check;
         ui_kit::dialog(
             ctx,
@@ -442,16 +492,40 @@ impl App {
                     &lang.t("settings.on"),
                     &lang.t("settings.off"),
                 );
+                ui_kit::row_separator(ui);
+                ui_kit::update_toggle_row(
+                    ui,
+                    &mut capture,
+                    &lang.t("settings.capture"),
+                    &lang.t("settings.capture_help"),
+                    &lang.t("settings.on"),
+                    &lang.t("settings.off"),
+                );
+                if capture {
+                    capture_settings(ui, &lang, env, &mut capture_secs, &mut promisc, &mut relaunch);
+                }
             },
             |_| {},
         );
         self.show_settings = show_settings;
+        if relaunch {
+            self.relaunch_elevated(ctx);
+        }
         if check_now {
             self.start_manual_check();
         }
-        if os_detect != self.settings.os_detect || deduce != self.settings.deduce_topology {
+        let capture_secs = capture_secs.clamp(passive::MIN_SECONDS, passive::MAX_SECONDS);
+        if os_detect != self.settings.os_detect
+            || deduce != self.settings.deduce_topology
+            || capture != self.settings.capture
+            || capture_secs != self.settings.capture_seconds
+            || promisc != self.settings.capture_promisc
+        {
             self.settings.os_detect = os_detect;
             self.settings.deduce_topology = deduce;
+            self.settings.capture = capture;
+            self.settings.capture_seconds = capture_secs;
+            self.settings.capture_promisc = promisc;
             self.save_settings();
         }
         if check_updates != self.settings.common.check_updates {
@@ -464,6 +538,38 @@ impl App {
                 self.start_install();
             }
         }
+    }
+}
+
+/// Réglages détaillés de l'écoute passive : état de la bibliothèque, durée, promiscuité et,
+/// sur clic seulement, relance avec droits élevés.
+fn capture_settings(ui: &mut egui::Ui, lang: &Lang, env: Option<CaptureEnv>, secs: &mut u32, promisc: &mut bool, relaunch: &mut bool) {
+    let Some(env) = env else { return };
+    ui_kit::row_separator(ui);
+    ui_kit::setting_row(ui, &lang.t("settings.capture_status"), None, |ui| {
+        if env.library {
+            ui.label(lang.t("capture.ready"));
+        } else {
+            ui.label(lang.t(if cfg!(windows) { "capture.err_not_installed_win" } else { "capture.err_not_installed_linux" }));
+        }
+    });
+    if !env.library && cfg!(windows) {
+        // Lien seulement : le programme ne télécharge rien.
+        ui.hyperlink_to(lang.t("capture.get_npcap"), passive::NPCAP_URL);
+    }
+    ui_kit::row_separator(ui);
+    ui_kit::setting_row(ui, &lang.t("settings.capture_seconds"), Some(&lang.t("settings.capture_seconds_help")), |ui| {
+        ui.add(egui::DragValue::new(secs).range(passive::MIN_SECONDS..=passive::MAX_SECONDS).suffix(" s"));
+    });
+    ui_kit::row_separator(ui);
+    ui_kit::update_toggle_row(ui, promisc, &lang.t("settings.capture_promisc"), &lang.t("settings.capture_promisc_help"), &lang.t("settings.on"), &lang.t("settings.off"));
+    if env.library && !env.elevated {
+        ui_kit::row_separator(ui);
+        ui_kit::setting_row(ui, &lang.t("settings.capture_admin"), Some(&lang.t("settings.capture_admin_help")), |ui| {
+            if ui_kit::button(ui, &lang.t("settings.capture_admin_button"), ui_kit::ButtonKind::Secondary).clicked() {
+                *relaunch = true;
+            }
+        });
     }
 }
 

@@ -4,6 +4,7 @@
 use super::state_banners;
 use crate::app::App;
 use crate::netinfo::{self, DnsVerdict};
+use crate::passive;
 use rusty_ui::{self as ui_kit, tokens as tk, Text};
 
 fn title(ui: &mut egui::Ui, text: String) {
@@ -148,5 +149,47 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
             });
         });
+
+        if let Some(outcome) = &result.capture {
+            capture_section(ui, app, outcome);
+        }
+    });
+}
+
+/// Écoute passive : voisins LLDP / CDP, adaptateurs CPL, ou raison de l'absence de résultat.
+fn capture_section(ui: &mut egui::Ui, app: &App, outcome: &passive::Outcome) {
+    let lang = &app.lang;
+    title(ui, lang.t("info.capture"));
+    ui_kit::card(ui, |ui| {
+        let capture = match outcome {
+            passive::Outcome::Failed(why) => {
+                ui.label(Text::Body.rich(lang.t(why.key())).color(tk::TEXT_SECONDARY));
+                return;
+            }
+            passive::Outcome::Done(c) => c,
+        };
+        ui.label(Text::Caption.rich(lang.tf("info.capture_summary", &[("seconds", &capture.seconds.to_string()), ("frames", &capture.frames.to_string())])).color(tk::TEXT_MUTED));
+        if capture.neighbors.is_empty() && capture.powerline.is_empty() {
+            ui.label(Text::Body.rich(lang.t("info.capture_none")).color(tk::TEXT_SECONDARY));
+        }
+        if !capture.neighbors.is_empty() {
+            egui::Grid::new("info_capture_neighbors").num_columns(5).striped(true).spacing([tk::SPACE_4, tk::SPACE_2]).show(ui, |ui| {
+                header(ui, app, &["info.col_protocol", "devices.col_mac", "info.col_name", "info.col_port", "info.col_platform"]);
+                for n in &capture.neighbors {
+                    cell(ui, if n.protocol == passive::Protocol::Cdp { "CDP" } else { "LLDP" }, false);
+                    cell(ui, n.mac.to_string(), true);
+                    cell(ui, n.label(), false);
+                    cell(ui, n.port.clone().unwrap_or_default(), false);
+                    cell(ui, n.platform.clone().unwrap_or_default(), false);
+                    ui.end_row();
+                }
+            });
+        }
+        if !capture.powerline.is_empty() {
+            ui.label(Text::LabelStrong.rich(lang.tf("info.capture_powerline", &[("count", &capture.powerline.len().to_string())])).color(tk::TEXT_PRIMARY));
+            for m in &capture.powerline {
+                cell(ui, m.to_string(), true);
+            }
+        }
     });
 }
