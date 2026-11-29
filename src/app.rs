@@ -4,7 +4,8 @@ use crate::job::{self, Event, ScanResult};
 use crate::lang::{self, Lang};
 use crate::scan::{self, LocalNet, Progress};
 use crate::target::{self, TargetChoice};
-use crate::topology::{self, Labels, Layout};
+use crate::topology::{self, ClusterBy, Labels, Layout, LayoutKind};
+use crate::ui::map::MapState;
 use rusty_core::settings::CommonSettings;
 use rusty_core::update::{self, Release};
 use rusty_ui::rusty_logo::{Logo, LogoAnim};
@@ -30,6 +31,12 @@ pub struct Settings {
     /// Réseau à analyser : carte principale, carte au choix ou plage manuelle.
     #[serde(default)]
     pub target: TargetChoice,
+    /// Mode d'affichage du schéma (arbre, clusters, radial, grille).
+    #[serde(default)]
+    pub layout: LayoutKind,
+    /// Critère de regroupement du mode clusters.
+    #[serde(default)]
+    pub cluster_by: ClusterBy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +74,8 @@ pub struct App {
     pub section: Section,
     /// Cartes réseau disponibles (relues au démarrage, au rafraîchissement et à chaque balayage).
     pub nets: Vec<LocalNet>,
+    /// Vue du schéma (zoom, décalage, cadres déplacés).
+    pub map: MapState,
     pub result: Option<ScanResult>,
     pub error: Option<&'static str>,
     pub progress: Option<Progress>,
@@ -107,6 +116,7 @@ impl App {
             args_rx,
             section: Section::Map,
             nets: scan::local_nets(),
+            map: MapState::default(),
             result: None,
             error: None,
             progress: None,
@@ -143,7 +153,12 @@ impl App {
         self.logo.start(now);
     }
 
-    /// Schéma du dernier balayage, libellés dans la langue active.
+    /// Schéma tel qu'exporté : mode choisi, cadres déplacés à la main, recalé sur la marge.
+    pub fn export_layout(&self) -> Layout {
+        self.layout().with_offsets(&self.map.offsets).normalized()
+    }
+
+    /// Schéma du dernier balayage dans le mode choisi, libellés dans la langue active.
     pub fn layout(&self) -> Layout {
         let devices = self.result.as_ref().map(|r| r.devices.as_slice()).unwrap_or(&[]);
         let lang = &self.lang;
@@ -155,8 +170,11 @@ impl App {
                 network_gear: &lang.t("map.network_gear"),
                 wifi: &lang.t("map.wifi"),
                 undetermined: &lang.t("map.undetermined"),
+                unknown_vendor: &lang.t("devices.no_vendor"),
                 kind: &kind,
             },
+            self.settings.layout,
+            self.settings.cluster_by,
         )
     }
 
