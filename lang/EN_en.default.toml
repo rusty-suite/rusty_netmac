@@ -21,6 +21,12 @@ naming = "Looking up names..."
 not_yet = "No scan yet"
 not_yet_text = "Scan the network to find the devices connected to it. No administrator rights are needed; the scan takes about a minute."
 identifying = "Reading system and names..."
+step_arp = "Waking addresses (ARP)"
+step_names = "DNS names"
+step_pings = "Pings (system, latency)"
+step_trace = "Route trace (double NAT)"
+step_announced = "Announced names (mDNS, NetBIOS)"
+finished = "Scan complete"
 
 [map]
 summary = "{count} device(s) on {network} ({interface}), {when}"

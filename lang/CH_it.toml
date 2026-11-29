@@ -21,6 +21,12 @@ naming = "Ricerca dei nomi..."
 not_yet = "Nessuna analisi per ora"
 not_yet_text = "Analizza la rete per trovare i dispositivi collegati. Non servono diritti di amministratore; l'analisi richiede circa un minuto."
 identifying = "Lettura di sistema e nomi..."
+step_arp = "Risveglio indirizzi (ARP)"
+step_names = "Nomi DNS"
+step_pings = "Ping (sistema, latenza)"
+step_trace = "Tracciamento (doppio NAT)"
+step_announced = "Nomi annunciati (mDNS, NetBIOS)"
+finished = "Scansione completata"
 
 [map]
 summary = "{count} dispositivo/i su {network} ({interface}), {when}"

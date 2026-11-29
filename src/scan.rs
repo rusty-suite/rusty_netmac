@@ -201,10 +201,48 @@ pub fn neighbors() -> Vec<(Ipv4Addr, Mac)> {
 /// Avancement du balayage.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
+    /// Étape ARP : réveil des adresses de la plage.
     Probed { done: usize, total: usize },
+    /// Noms DNS inverses.
     Naming,
-    /// Lecture facultative du système et des noms annoncés (réglage activé).
+    /// Quelques échos par appareil (système, latence, gigue).
+    Pinging,
+    /// Suivi de route court (double NAT).
+    Tracing,
+    /// Noms annoncés mDNS / NetBIOS (réglage activé).
     Identifying,
+    /// Terminé : l'état final reste affiché un court instant (charte, animations).
+    Finished,
+}
+
+/// Étapes dans l'ordre, selon les réglages : (étape, clé de langue).
+/// Une seule source pour l'écran : la liste ne contient que ce qui sera réellement fait.
+pub fn stages(os_detect: bool, deduce: bool) -> Vec<(Progress, &'static str)> {
+    let mut v = vec![(Progress::Probed { done: 0, total: 0 }, "scan.step_arp"), (Progress::Naming, "scan.step_names")];
+    if os_detect || deduce {
+        v.push((Progress::Pinging, "scan.step_pings"));
+    }
+    if deduce {
+        v.push((Progress::Tracing, "scan.step_trace"));
+    }
+    if os_detect {
+        v.push((Progress::Identifying, "scan.step_announced"));
+    }
+    v
+}
+
+impl Progress {
+    /// Rang de l'étape dans la liste (`usize::MAX` pour « terminé »).
+    pub fn rank(&self) -> usize {
+        match self {
+            Progress::Probed { .. } => 0,
+            Progress::Naming => 1,
+            Progress::Pinging => 2,
+            Progress::Tracing => 3,
+            Progress::Identifying => 4,
+            Progress::Finished => usize::MAX,
+        }
+    }
 }
 
 /// Balaye le sous-réseau : réveil ARP et ports ouverts par adresse.
@@ -338,5 +376,17 @@ mod tests {
         let net = LocalNet::example();
         assert!(net.on_link("192.168.1.200".parse().unwrap()));
         assert!(!net.on_link("192.168.2.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn stages_follow_the_settings_in_order() {
+        let keys = |o, d| stages(o, d).iter().map(|(_, k)| *k).collect::<Vec<_>>();
+        assert_eq!(keys(false, false), ["scan.step_arp", "scan.step_names"]);
+        assert_eq!(keys(false, true), ["scan.step_arp", "scan.step_names", "scan.step_pings", "scan.step_trace"]);
+        assert_eq!(keys(true, true).len(), 5);
+        // Les rangs augmentent le long de la liste complète.
+        let ranks: Vec<_> = stages(true, true).iter().map(|(p, _)| p.rank()).collect();
+        assert!(ranks.windows(2).all(|w| w[0] < w[1]));
+        assert!(Progress::Finished.rank() > ranks[4]);
     }
 }

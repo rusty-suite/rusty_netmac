@@ -37,12 +37,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if let Some(kind) = choice {
-        save(app, kind);
+        save(app, kind, ui.ctx().input(|i| i.time));
     }
 }
 
-fn save(app: &mut App, kind: Kind) {
-    let Some(result) = app.result.clone() else { return };
+/// Exporte, puis montre l'état final sur le logo (point vert ou rouge, 1 s) en plus du message.
+fn save(app: &mut App, kind: Kind, now: f64) {
+    app.logo.start(now);
+    let ok = write_export(app, kind);
+    app.logo.finish(ok, now);
+}
+
+/// `true` si le fichier est écrit ; annuler la boîte de dialogue n'est pas une erreur.
+fn write_export(app: &mut App, kind: Kind) -> bool {
+    let Some(result) = app.result.clone() else { return true };
     let lang = app.lang.clone();
     let layout = app.export_layout();
     let title = lang.t("export.title");
@@ -100,13 +108,19 @@ fn save(app: &mut App, kind: Kind) {
         Ok(d) => d,
         Err(e) => {
             app.toasts.push(Tone::Error, lang.t("export.failed"), e);
-            return;
+            return false;
         }
     };
     let name = format!("rusty_netmac-{}.{ext}", result.when.replace([' ', ':'], "-"));
-    let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).save_file() else { return };
+    let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).save_file() else { return true };
     match std::fs::write(&path, data) {
-        Ok(()) => app.toasts.push(Tone::Success, lang.t("export.saved"), path.display().to_string()),
-        Err(e) => app.toasts.push(Tone::Error, lang.t("export.failed"), e.to_string()),
-    };
+        Ok(()) => {
+            app.toasts.push(Tone::Success, lang.t("export.saved"), path.display().to_string());
+            true
+        }
+        Err(e) => {
+            app.toasts.push(Tone::Error, lang.t("export.failed"), e.to_string());
+            false
+        }
+    }
 }

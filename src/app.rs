@@ -96,7 +96,9 @@ pub struct App {
     net_rx: Option<Receiver<bool>>,
     lang_rx: Option<Receiver<Result<usize, String>>>,
     pub update: Option<Release>,
-    update_rx: Option<Receiver<Result<Option<Release>, String>>>,
+    update_rx: Option<Receiver<update::UpdateStatus>>,
+    /// Vérification manuelle en cours (bouton « Vérifier maintenant »).
+    manual_check: bool,
     pub install_rx: Option<Receiver<Result<(), String>>>,
     args_rx: Receiver<Vec<String>>,
 
@@ -141,6 +143,7 @@ impl App {
             lang_rx: None,
             update: None,
             update_rx: None,
+            manual_check: false,
             install_rx: None,
             args_rx,
             section: Section::Map,
@@ -263,7 +266,8 @@ impl App {
                 Event::Progress(p) => self.progress = Some(p),
                 Event::Done(r) => {
                     self.scan_rx = None;
-                    self.progress = None;
+                    // Le « terminé » reste affiché (voir `update`), puis disparaît.
+                    self.progress = if r.is_ok() { Some(Progress::Finished) } else { None };
                     match r {
                         Ok(result) => {
                             self.logo.finish(true, now);
@@ -292,8 +296,9 @@ impl App {
                 self.lang_rx = Some(rx);
                 if self.settings.common.check_updates {
                     let (tx, rx) = mpsc::channel();
+                    let dir = self.work_dir.clone();
                     std::thread::spawn(move || {
-                        let _ = tx.send(update::check(APP_ID, APP_ID, VERSION, &user_agent()).map_err(|e| e.to_string()));
+                        let _ = tx.send(update::check_throttled(&dir, APP_ID, APP_ID, VERSION, &user_agent()));
                     });
                     self.update_rx = Some(rx);
                 }
@@ -307,9 +312,22 @@ impl App {
         }
         if let Some(result) = self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.update_rx = None;
+            let manual = std::mem::take(&mut self.manual_check);
             match result {
-                Ok(release) => self.update = release,
-                Err(e) => log::warn!("Vérification des mises à jour impossible : {e}"),
+                update::UpdateStatus::Available(release) => {
+                    self.update = Some(release);
+                    if manual {
+                        self.show_update = true;
+                    }
+                }
+                update::UpdateStatus::UpToDate if manual => {
+                    self.toasts.push(Tone::Success, self.lang.t("kit.update_check_now"), self.lang.t("kit.update_up_to_date"));
+                }
+                update::UpdateStatus::RateLimited => {
+                    self.toasts.push(Tone::Warning, self.lang.t("kit.check_updates"), self.lang.t("kit.update_rate_limited"));
+                }
+                update::UpdateStatus::Failed(e) => log::warn!("Vérification des mises à jour impossible : {e}"),
+                update::UpdateStatus::UpToDate => {}
             }
         }
         if let Some(result) = self.install_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -330,6 +348,20 @@ impl App {
         if self.args_rx.try_iter().count() > 0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+    }
+
+    /// Bouton « Vérifier maintenant » : ignore le délai de 24 h, en tâche de fond.
+    fn start_manual_check(&mut self) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (dir, ua) = (self.work_dir.clone(), user_agent());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(update::check_now(&dir, APP_ID, APP_ID, VERSION, &ua));
+        });
+        self.update_rx = Some(rx);
+        self.manual_check = true;
     }
 
     fn start_install(&mut self) {
@@ -372,6 +404,8 @@ impl App {
         let mut check_updates = self.settings.common.check_updates;
         let mut os_detect = self.settings.os_detect;
         let mut deduce = self.settings.deduce_topology;
+        let mut check_now = false;
+        let checking = self.manual_check;
         ui_kit::dialog(
             ctx,
             "settings",
@@ -387,6 +421,9 @@ impl App {
                     &lang.t("kit.update_on"),
                     &lang.t("kit.update_off"),
                 );
+                if ui_kit::button_enabled(ui, !checking, &lang.t("kit.update_check_now"), ui_kit::ButtonKind::Secondary).clicked() {
+                    check_now = true;
+                }
                 ui_kit::row_separator(ui);
                 ui_kit::update_toggle_row(
                     ui,
@@ -409,6 +446,9 @@ impl App {
             |_| {},
         );
         self.show_settings = show_settings;
+        if check_now {
+            self.start_manual_check();
+        }
         if os_detect != self.settings.os_detect || deduce != self.settings.deduce_topology {
             self.settings.os_detect = os_detect;
             self.settings.deduce_topology = deduce;
@@ -433,6 +473,10 @@ impl eframe::App for App {
         self.zones.begin_frame(ctx);
         self.poll_kit(ctx);
         self.poll_scan(now);
+        // Fin de traitement : l'état final reste visible `FINAL_HOLD_SECS`, comme le logo.
+        if self.progress == Some(Progress::Finished) && !self.scanning() && !self.logo.showing(now) {
+            self.progress = None;
+        }
 
         let languages = self.lang.tf("kit.languages_count", &[("count", &rusty_core::lang::STEMS.len().to_string())]);
         let update_version = self.update.as_ref().map(|r| r.version.clone());
@@ -487,7 +531,7 @@ impl eframe::App for App {
         self.kit_windows(ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
-        if self.scanning() {
+        if self.scanning() || self.progress.is_some() || self.logo.showing(now) {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
