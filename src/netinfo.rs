@@ -123,6 +123,72 @@ pub struct DnsServer {
     pub name: Option<String>,
 }
 
+/// Bail DHCP de la carte : serveur, dates d'obtention et d'expiration (texte lisible).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct DhcpInfo {
+    pub server: Option<IpAddr>,
+    pub obtained: Option<String>,
+    pub expires: Option<String>,
+}
+
+impl DhcpInfo {
+    fn is_empty(&self) -> bool {
+        self.server.is_none() && self.obtained.is_none() && self.expires.is_none()
+    }
+}
+
+/// Lit la sortie du script Windows : une ligne par carte « adresses|serveur|obtenu|expire ».
+/// On passe par WMI plutôt que par `ipconfig /all` : les libellés de ce dernier changent
+/// avec la langue de Windows, pas les champs WMI. Testé partout, utilisé sous Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn parse_dhcp_lines(text: &str, own: Ipv4Addr) -> Option<DhcpInfo> {
+    let own = own.to_string();
+    text.lines().find_map(|l| {
+        let f: Vec<&str> = l.trim().split('|').collect();
+        if f.len() < 4 || !f[0].split(',').any(|a| a.trim() == own) {
+            return None;
+        }
+        let some = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let info = DhcpInfo { server: f[1].trim().parse().ok(), obtained: some(f[2]), expires: some(f[3]) };
+        (!info.is_empty()).then_some(info)
+    })
+}
+
+/// Lit `nmcli -t device show <carte>` (Linux) : serveur et expiration du bail DHCPv4.
+/// Testé partout, utilisé sous Linux.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn parse_nmcli_dhcp(text: &str) -> Option<DhcpInfo> {
+    let value = |name: &str| text.lines().find_map(|l| l.split_once(&format!("{name} = ")).map(|(_, v)| v.trim().to_string()));
+    let expires = value("expiry").and_then(|e| e.parse::<i64>().ok()).and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| {
+        d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
+    });
+    let info = DhcpInfo { server: value("dhcp_server_identifier").and_then(|s| s.parse().ok()), obtained: None, expires };
+    (!info.is_empty()).then_some(info)
+}
+
+/// Bail DHCP de la carte portant `own` (lecture seule ; `None` si adresse fixe ou introuvable).
+/// `iface` est l'identifiant système de la carte (utile à nmcli).
+pub fn dhcp_lease(own: Ipv4Addr, iface: &str) -> Option<DhcpInfo> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = iface;
+        let script = "Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=true' | ForEach-Object { \
+            $o = if ($_.DHCPLeaseObtained) { $_.DHCPLeaseObtained.ToString('yyyy-MM-dd HH:mm') }; \
+            $e = if ($_.DHCPLeaseExpires) { $_.DHCPLeaseExpires.ToString('yyyy-MM-dd HH:mm') }; \
+            ($_.IPAddress -join ',') + '|' + $_.DHCPServer + '|' + $o + '|' + $e }";
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(CREATE_NO_WINDOW).output().ok()?;
+        parse_dhcp_lines(&String::from_utf8_lossy(&out.stdout), own)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = own;
+        let out = std::process::Command::new("nmcli").args(["-t", "device", "show", iface]).output().ok()?;
+        parse_nmcli_dhcp(&String::from_utf8_lossy(&out.stdout))
+    }
+}
+
 /// Verdict global sur les serveurs DNS configurés.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DnsVerdict {
@@ -213,5 +279,26 @@ mod tests {
         assert_eq!(dns_verdict(&[s(DnsKind::Public)]), DnsVerdict::External);
         assert_eq!(dns_verdict(&[s(DnsKind::Gateway), s(DnsKind::Public)]), DnsVerdict::Mixed);
         assert_eq!(dns_verdict(&[]), DnsVerdict::External);
+    }
+
+    #[test]
+    fn windows_wmi_dhcp_line_for_our_address() {
+        let text = "192.168.1.20,fe80::1|192.168.1.1|2026-11-29 08:00|2026-11-30 08:00\n10.0.0.5||| \n";
+        let info = parse_dhcp_lines(text, "192.168.1.20".parse().unwrap()).unwrap();
+        assert_eq!(info.server, Some("192.168.1.1".parse().unwrap()));
+        assert_eq!(info.obtained.as_deref(), Some("2026-11-29 08:00"));
+        assert_eq!(info.expires.as_deref(), Some("2026-11-30 08:00"));
+        // Adresse fixe (champs vides) ou autre carte : rien.
+        assert_eq!(parse_dhcp_lines(text, "10.0.0.5".parse().unwrap()), None);
+        assert_eq!(parse_dhcp_lines(text, "1.2.3.4".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn nmcli_dhcp_options() {
+        let text = "DHCP4.OPTION[1]:dhcp_lease_time = 86400\nDHCP4.OPTION[2]:dhcp_server_identifier = 192.168.1.1\nDHCP4.OPTION[3]:expiry = 1796000000\n";
+        let info = parse_nmcli_dhcp(text).unwrap();
+        assert_eq!(info.server, Some("192.168.1.1".parse().unwrap()));
+        assert!(info.expires.is_some());
+        assert_eq!(parse_nmcli_dhcp("GENERAL.DEVICE:eth0\n"), None);
     }
 }
