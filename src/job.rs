@@ -98,11 +98,17 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     let mut devices: Vec<Device> = devices;
     let mut upstream = None;
     if options.os_detect || options.deduce {
-        let _ = tx.send(Event::Progress(Progress::Identifying));
-        let hops = measure(&mut devices, net.address, &options);
+        let _ = tx.send(Event::Progress(Progress::Pinging));
+        measure(&mut devices, net.address, &options);
+    }
+    if options.deduce {
+        // Étape propre pour que l'écran dise ce qui se passe ; quelques secondes au plus.
+        let _ = tx.send(Event::Progress(Progress::Tracing));
+        let hops = probe::trace();
         upstream = net.gateway.and_then(|gw| probe::upstream_router(&hops, gw));
     }
     if options.os_detect {
+        let _ = tx.send(Event::Progress(Progress::Identifying));
         read_names(&mut devices, net.address);
     }
     // Déduction complète, ou lien de base seul (rôles, type, MAC) si elle est désactivée ;
@@ -112,20 +118,16 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     let neighbors6 = netinfo::neighbors6();
     let dns = dns_servers(&net);
     let dhcp = netinfo::dhcp_lease(net.address, &net.id);
+    let _ = tx.send(Event::Progress(Progress::Finished));
     let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, deduced: options.deduce, when })));
 }
 
-/// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie),
-/// plus le suivi de route vers Internet, menés en même temps. Cet ordinateur est ignoré.
-/// Renvoie les sauts du suivi de route (vide sans déduction).
-fn measure(devices: &mut [Device], own: Ipv4Addr, options: &Options) -> Vec<Option<Ipv4Addr>> {
+/// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie).
+/// Cet ordinateur est ignoré.
+fn measure(devices: &mut [Device], own: Ipv4Addr, options: &Options) {
     let ips: Vec<_> = devices.iter().map(|d| d.ip).filter(|ip| *ip != own).collect();
     let count = if options.deduce { PINGS_FOR_LATENCY } else { 1 };
-    let (pings, hops) = std::thread::scope(|s| {
-        let trace = options.deduce.then(|| s.spawn(probe::trace));
-        let pings = probe::ping_all(&ips, count);
-        (pings, trace.and_then(|t| t.join().ok()).unwrap_or_default())
-    });
+    let pings = probe::ping_all(&ips, count);
     for d in devices.iter_mut() {
         let Some(p) = pings.get(&d.ip) else { continue };
         d.extra.latency = p.latency();
@@ -135,7 +137,6 @@ fn measure(devices: &mut [Device], own: Ipv4Addr, options: &Options) -> Vec<Opti
             d.refine_with_os();
         }
     }
-    hops
 }
 
 /// Noms annoncés par les appareils eux-mêmes (mDNS, NetBIOS), une requête chacun.

@@ -8,6 +8,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Modifié
+- Kit rusty_kit v0.5.0 : vérification des mises à jour sans API GitHub, au plus une fois par 24 h, bouton « Vérifier maintenant » dans les Paramètres, message non bloquant si la limite est atteinte.
+- Le balayage affiche ses étapes (ARP, noms DNS, pings, suivi de route, noms annoncés) avec l'étape en cours ; le suivi de route est maintenant une étape à part.
+
+### Corrigé
+- Le statut final des chargements reste visible 1 s : « Analyse terminée » sur la barre de progression et point vert / rouge du logo après un export.
+
 ### Ajouté
 - Placement manuel « Placer derrière… » (clic droit sur un appareil, ou Maj + déposer sur un autre cadre) : la correction est mémorisée par adresse MAC dans les réglages, rejouée à chaque balayage, annulable par appareil ou globalement (bouton « Réinitialiser les placements »).
 - Page « Infos réseau » : passerelle, serveurs DNS avec décision interne / externe (passerelle, cet ordinateur ou adresse privée = interne), table ARP avec noms (DNS inverse PTR, mDNS, NetBIOS), voisins IPv6 (NDP : `netsh` sous Windows, `ip -6 neigh` sous Linux). Repris dans le rapport Markdown et le JSON. Bail DHCP (serveur, bail obtenu / expire) lu via WMI sous Windows et nmcli sous Linux.
