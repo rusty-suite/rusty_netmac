@@ -66,12 +66,14 @@ impl Default for Settings {
 pub enum Section {
     Map,
     Devices,
+    Info,
     Export,
 }
 
-pub const SECTIONS: [(Section, &str, &str); 3] = [
+pub const SECTIONS: [(Section, &str, &str); 4] = [
     (Section::Map, "nav.map", ui_kit::icons::TOPOLOGY),
     (Section::Devices, "nav.devices", ui_kit::icons::NETWORK),
+    (Section::Info, "nav.info", ui_kit::icons::DNS),
     (Section::Export, "nav.export", ui_kit::icons::DOWNLOAD),
 ];
 
@@ -451,6 +453,7 @@ impl eframe::App for App {
         ui_kit::content(ctx, false, |ui| match self.section {
             Section::Map => crate::ui::map::show(self, ui),
             Section::Devices => crate::ui::devices::show(self, ui),
+            Section::Info => crate::ui::info::show(self, ui),
             Section::Export => crate::ui::export_page::show(self, ui),
         });
 

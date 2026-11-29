@@ -17,6 +17,7 @@ mod lang;
 mod links;
 mod mac;
 mod names;
+mod netinfo;
 mod probe;
 mod range;
 mod scan;

@@ -13,7 +13,7 @@
 
 use crate::mac::Mac;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -81,6 +81,8 @@ pub struct LocalNet {
     pub is_default: bool,
     /// Serveurs DNS configurés sur la carte.
     pub dns: Vec<IpAddr>,
+    /// Adresses IPv6 de la carte (pour reconnaître un DNS local).
+    pub ipv6: Vec<Ipv6Addr>,
 }
 
 impl LocalNet {
@@ -120,6 +122,7 @@ pub fn local_nets() -> Vec<LocalNet> {
             let gateway_mac = iface.gateway.as_ref().and_then(|g| Mac::parse(&g.mac_addr.to_string())).filter(|m| m.0 != [0; 6]);
             let mac = iface.mac_addr.and_then(|m| Mac::parse(&m.to_string()));
             let (id, is_default, dns) = (iface.name.clone(), iface.default, iface.dns_servers.clone());
+            let ipv6: Vec<Ipv6Addr> = iface.ipv6.iter().map(|n| n.addr()).collect();
             iface
                 .ipv4
                 .into_iter()
@@ -135,6 +138,7 @@ pub fn local_nets() -> Vec<LocalNet> {
                     kind,
                     is_default,
                     dns: dns.clone(),
+                    ipv6: ipv6.clone(),
                 })
                 .collect::<Vec<_>>()
         })
@@ -240,7 +244,12 @@ pub fn sweep(hosts: &[Ipv4Addr], tx: &Sender<Progress>) -> BTreeMap<Ipv4Addr, BT
 
 /// Nom DNS inverse (sans le suffixe de domaine local s'il n'apporte rien).
 pub fn reverse_name(ip: Ipv4Addr) -> Option<String> {
-    let name = dns_lookup::lookup_addr(&IpAddr::V4(ip)).ok()?;
+    reverse_addr(IpAddr::V4(ip))
+}
+
+/// Nom DNS inverse d'une adresse IPv4 ou IPv6.
+pub fn reverse_addr(ip: IpAddr) -> Option<String> {
+    let name = dns_lookup::lookup_addr(&ip).ok()?;
     if name == ip.to_string() {
         return None;
     }
@@ -262,6 +271,7 @@ impl LocalNet {
             kind: AdapterKind::Ethernet,
             is_default: true,
             dns: vec![],
+            ipv6: vec![],
         }
     }
 }

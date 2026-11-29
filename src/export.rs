@@ -190,6 +190,20 @@ pub struct MdLabels<'a> {
     pub probable: &'a str,
     pub certain: &'a str,
     pub note: &'a str,
+    /// Sections « DNS » et « voisins IPv6 » du rapport.
+    pub info: MdInfoLabels<'a>,
+}
+
+/// Libellés des sections d'informations réseau du rapport Markdown.
+pub struct MdInfoLabels<'a> {
+    pub dns_title: &'a str,
+    pub ipv6_title: String,
+    pub col_server: &'a str,
+    pub col_where: &'a str,
+    pub col_ipv6: &'a str,
+    pub col_mac: &'a str,
+    pub col_state: &'a str,
+    pub dns_where: &'a dyn Fn(crate::netinfo::DnsKind) -> String,
 }
 
 pub fn markdown(result: &ScanResult, layout: &Layout, l: &MdLabels) -> String {
@@ -220,6 +234,22 @@ pub fn markdown(result: &ScanResult, layout: &Layout, l: &MdLabels) -> String {
         md.push_str(&format!("  n{} {arrow}{label} n{}\n", e.from, e.to));
     }
     md.push_str("```\n\n");
+    let i = &l.info;
+    if !result.dns.is_empty() {
+        md.push_str(&format!("## {}\n\n| {} | {} |\n|---|---|\n", i.dns_title, i.col_server, i.col_where));
+        for s in &result.dns {
+            let name = s.name.as_deref().map(|n| format!(" ({})", cell(Some(n)))).unwrap_or_default();
+            md.push_str(&format!("| {}{name} | {} |\n", s.addr, (i.dns_where)(s.kind)));
+        }
+        md.push('\n');
+    }
+    if !result.neighbors6.is_empty() {
+        md.push_str(&format!("## {}\n\n| {} | {} | {} |\n|---|---|---|\n", i.ipv6_title, i.col_ipv6, i.col_mac, i.col_state));
+        for n in &result.neighbors6 {
+            md.push_str(&format!("| {} | {} | {} |\n", n.ip, n.mac, cell(Some(&n.state))));
+        }
+        md.push('\n');
+    }
     md.push_str(&format!("> {}\n", l.note));
     md
 }
@@ -255,7 +285,7 @@ mod tests {
         let net = crate::scan::LocalNet::example();
         let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
         let lay = layout(&devices, &labels, LayoutKind::Tree, ClusterBy::Subnet, None).normalized();
-        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, upstream: None, when: "2026-11-28 12:00".into() }, lay)
+        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, upstream: None, neighbors6: vec![], dns: vec![], when: "2026-11-28 12:00".into() }, lay)
     }
 
     #[test]
@@ -305,8 +335,23 @@ mod tests {
             probable: "probable",
             certain: "sûr",
             note: "note",
+            info: MdInfoLabels {
+                dns_title: "DNS",
+                ipv6_title: "IPv6".into(),
+                col_server: "Serveur",
+                col_where: "Où",
+                col_ipv6: "IPv6",
+                col_mac: "MAC",
+                col_state: "État",
+                dns_where: &|k| format!("{k:?}"),
+            },
         };
+        let mut r = r;
+        r.dns.push(crate::netinfo::DnsServer { addr: "192.168.1.1".parse().unwrap(), kind: crate::netinfo::DnsKind::Gateway, name: Some("box|lan".into()) });
+        r.neighbors6.push(crate::netinfo::Neighbor6 { ip: "fe80::1".parse().unwrap(), mac: crate::mac::Mac::parse("00:11:22:33:44:01").unwrap(), state: "Reachable".into() });
         let md = markdown(&r, &lay, &l);
+        assert!(md.contains("| 192.168.1.1 (box/lan) | Gateway |"));
+        assert!(md.contains("| fe80::1 | 00:11:22:33:44:01 | Reachable |"));
         assert!(md.contains("| 192.168.1.1 | 00:11:22:33:44:01 |"));
         assert!(md.contains("```mermaid"));
         assert!(md.contains("-.->"));
