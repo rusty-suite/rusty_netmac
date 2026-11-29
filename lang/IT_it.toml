@@ -23,11 +23,12 @@ identifying = "Lettura di sistema e nomi..."
 
 [map]
 summary = "{count} dispositivo/i su {network} ({interface}), {when}"
-legend = "Linea continua: collegamento noto. Tratteggio: collegamento probabile (gli switch non gestiti e il Wi-Fi non sono visibili dalla rete). Un tipo seguito da « ? » è dedotto."
+legend = "Linea continua: collegamento noto con certezza. Tratteggiata: collegamento probabile, passa il mouse per vedere l'indizio usato (gli switch non gestiti non sono visibili dalla rete). Un tipo seguito da « ? » è dedotto."
 internet = "Internet"
 network_gear = "Apparati di rete"
 wifi = "Wi-Fi (probabile)"
 undetermined = "Cavo o Wi-Fi (indeterminato)"
+upstream = "Router a monte (doppio NAT)"
 
 [kind]
 router = "Router / gateway"
@@ -136,3 +137,35 @@ os_detect = "Rileva il sistema operativo"
 os_detect_help = "Un ping per dispositivo (TTL) e richieste di nome mDNS / NetBIOS. Leggero, nulla di invasivo. Disattivato per impostazione predefinita."
 on = "Attivo"
 off = "Disattivo"
+deduce = "Deduci la topologia"
+deduce_help = "Cinque ping per dispositivo (latenza, jitter) e un breve tracciamento verso un indirizzo pubblico per individuare un secondo router. Solo ICMP."
+
+[link]
+cable = "cavo"
+wifi = "Wi-Fi"
+powerline = "powerline"
+unknown = "sconosciuto"
+tip = "Collegamento: {kind} ({confidence})
+Indizio: {clue}"
+latency = "Latenza {mean} ms, jitter {jitter} ms"
+behind = "Probabilmente dietro {ip}"
+
+[confidence]
+low = "indizio debole"
+medium = "probabile"
+certain = "certo"
+
+[clue]
+none = "Nessun indizio: il collegamento non è deducibile dalla rete"
+gateway = "Route predefinita del sistema"
+own_adapter = "Tipo di scheda di rete di questo computer"
+vendor_powerline = "Il produttore (OUI) costruisce adattatori powerline"
+random_mac = "Indirizzo MAC casuale: tipico di un telefono in Wi-Fi"
+typical_wifi = "Questo tipo di dispositivo è quasi sempre in Wi-Fi"
+high_jitter = "Jitter elevato nei ping: tipico del Wi-Fi"
+low_latency = "Latenza molto bassa e stabile: tipica di un cavo"
+extra_latency = "Latenza aggiuntiva stabile: possibile salto powerline o ripetitore"
+latency_group = "Stesso profilo di latenza di un powerline o ripetitore: probabilmente dietro di esso"
+same_mac = "Stesso indirizzo MAC per più indirizzi IP: ripetitore o proxy ARP"
+proxy_arp = "Risponde con il MAC del gateway: proxy ARP del router"
+double_nat = "Un router privato precede Internet: doppio NAT"

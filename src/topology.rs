@@ -11,6 +11,8 @@
 //! Tout le calcul est pur (aucun accès à l'écran) pour rester testable.
 
 use crate::device::{Device, Kind, Link};
+use crate::links::{Clue, Confidence, LinkInfo, LinkKind};
+use std::net::Ipv4Addr;
 use std::collections::HashMap;
 
 pub const NODE_W: f32 = 210.0;
@@ -114,6 +116,8 @@ pub struct Edge {
     pub to: usize,
     /// Lien déduit, non vérifiable : tracé en pointillés.
     pub probable: bool,
+    /// Nature du lien, confiance et indice (info-bulle, couleur du trait).
+    pub info: LinkInfo,
     pub route: RouteStyle,
 }
 
@@ -177,6 +181,7 @@ pub struct Labels<'a> {
     pub network_gear: &'a str,
     pub wifi: &'a str,
     pub undetermined: &'a str,
+    pub upstream: &'a str,
     pub unknown_vendor: &'a str,
     pub kind: &'a dyn Fn(Kind) -> String,
 }
@@ -217,6 +222,19 @@ pub fn route(a: &Node, b: &Node, style: RouteStyle) -> Vec<(f32, f32)> {
     }
 }
 
+/// Distance d'un point à une ligne brisée (survol d'un lien à la souris).
+pub fn distance_to_polyline(pts: &[(f32, f32)], p: (f32, f32)) -> f32 {
+    pts.windows(2)
+        .map(|w| {
+            let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+            let (dx, dy) = (x2 - x1, y2 - y1);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 == 0.0 { 0.0 } else { (((p.0 - x1) * dx + (p.1 - y1) * dy) / len2).clamp(0.0, 1.0) };
+            ((p.0 - (x1 + t * dx)).powi(2) + (p.1 - (y1 + t * dy)).powi(2)).sqrt()
+        })
+        .fold(f32::MAX, f32::min)
+}
+
 /// Zoom et décalage qui font tenir tout le schéma dans la zone disponible, centré.
 /// Le zoom est borné pour ne pas agrandir un petit schéma à l'excès.
 pub fn fit_view(bounds: (f32, f32, f32, f32), avail_w: f32, avail_h: f32, max_zoom: f32) -> (f32, (f32, f32)) {
@@ -232,7 +250,7 @@ pub fn fit_view(bounds: (f32, f32, f32, f32), avail_w: f32, avail_h: f32, max_zo
 /// Graphe non positionné : nœuds (positions à 0) et liens (parent, enfant, probable).
 struct Graph {
     nodes: Vec<Node>,
-    links: Vec<(usize, usize, bool)>,
+    links: Vec<(usize, usize, LinkInfo)>,
 }
 
 impl Graph {
@@ -252,7 +270,7 @@ fn device_node(devices: &[Device], i: usize, l: &Labels) -> Node {
     if !d.certain {
         sub.push_str(" ?");
     }
-    Node { subtitle: sub, kind: Some(d.kind), device: Some(i), ..blank(format!("dev:{}", d.mac), d.title(), Role::Device) }
+    Node { subtitle: sub, kind: Some(d.kind), device: Some(i), ..blank(format!("dev:{}@{}", d.mac, d.ip), d.title(), Role::Device) }
 }
 
 /// Étiquette de cluster d'un appareil selon le critère choisi.
@@ -267,17 +285,37 @@ pub fn cluster_label(d: &Device, by: ClusterBy, l: &Labels) -> String {
     }
 }
 
-fn build(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy) -> Graph {
+/// Lien certain de la passerelle vers Internet (route par défaut du système).
+fn gateway_link() -> LinkInfo {
+    LinkInfo::new(LinkKind::Cable, Confidence::Certain, Clue::Gateway)
+}
+
+/// Lien d'un en-tête de groupe : un regroupement, pas un lien mesuré.
+fn group_link(kind: LinkKind) -> LinkInfo {
+    let clue = if kind == LinkKind::Wifi { Clue::TypicalWifi } else { Clue::NoClue };
+    LinkInfo::new(kind, Confidence::Low, clue)
+}
+
+fn build(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy, upstream: Option<Ipv4Addr>) -> Graph {
     let mut g = Graph { nodes: vec![], links: vec![] };
     g.push(blank("internet".into(), l.internet.into(), Role::Internet));
+    // Double NAT : un routeur privé entre Internet et la passerelle.
+    let entry = match upstream {
+        Some(ip) => {
+            let idx = g.push(Node { subtitle: ip.to_string(), kind: Some(Kind::Router), ..blank("upstream".into(), l.upstream.into(), Role::Device) });
+            g.links.push((0, idx, LinkInfo::new(LinkKind::Unknown, Confidence::Medium, Clue::DoubleNat)));
+            idx
+        }
+        None => 0,
+    };
     let router = devices.iter().position(|d| d.kind == Kind::Router);
     let top = match router {
         Some(r) => {
             let idx = g.push(device_node(devices, r, l));
-            g.links.push((0, idx, false));
+            g.links.push((entry, idx, if upstream.is_some() { LinkInfo::new(LinkKind::Cable, Confidence::Medium, Clue::DoubleNat) } else { gateway_link() }));
             idx
         }
-        None => 0,
+        None => entry,
     };
     let others: Vec<usize> = (0..devices.len()).filter(|i| Some(*i) != router).collect();
     match kind {
@@ -300,35 +338,52 @@ fn build(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy) -> Gra
             groups.sort_by(|a, b| a.0.cmp(&b.0));
             for (label, items) in groups {
                 let head = g.push(blank(format!("grp:{label}"), format!("{label} ({})", items.len()), Role::Group));
-                g.links.push((top, head, false));
+                g.links.push((top, head, LinkInfo::default()));
                 for i in items {
                     let idx = g.push(device_node(devices, i, l));
-                    g.links.push((head, idx, devices[i].link != Link::Known));
+                    g.links.push((head, idx, devices[i].link_info));
                 }
             }
         }
         LayoutKind::Tree | LayoutKind::Radial => {
             // Raccordement : cet ordinateur (connu), équipements réseau, Wi-Fi probable,
             // indéterminé. Chaque colonne non vide a son en-tête.
-            let pick = |f: &dyn Fn(&Device) -> bool| -> Vec<usize> { others.iter().copied().filter(|i| f(&devices[*i])).collect() };
-            let columns: Vec<(Option<&str>, Vec<usize>)> = vec![
-                (None, pick(&|d| d.kind == Kind::ThisComputer)),
-                (Some(l.network_gear), pick(&|d| d.kind == Kind::NetworkGear)),
-                (Some(l.wifi), pick(&|d| d.link == Link::WifiProbable && d.kind != Kind::NetworkGear)),
-                (Some(l.undetermined), pick(&|d| d.link == Link::Undetermined && d.kind != Kind::NetworkGear)),
+            // Appareils déduits « derrière » un CPL ou un répéteur présent : rattachés à lui,
+            // pas à une colonne.
+            let has_ip = |ip: Ipv4Addr| devices.iter().any(|d| d.ip == ip);
+            let behind = |d: &Device| d.link_info.behind.filter(|ip| has_ip(*ip));
+            let pick = |f: &dyn Fn(&Device) -> bool| -> Vec<usize> {
+                others.iter().copied().filter(|i| behind(&devices[*i]).is_none() && f(&devices[*i])).collect()
+            };
+            let is_gear = |d: &Device| matches!(d.kind, Kind::NetworkGear | Kind::Switch);
+            let columns: Vec<(Option<&str>, LinkKind, Vec<usize>)> = vec![
+                (None, LinkKind::Unknown, pick(&|d| d.kind == Kind::ThisComputer)),
+                (Some(l.network_gear), LinkKind::Unknown, pick(&|d| is_gear(d))),
+                (Some(l.wifi), LinkKind::Wifi, pick(&|d| d.link == Link::WifiProbable && !is_gear(d))),
+                (Some(l.undetermined), LinkKind::Unknown, pick(&|d| d.link == Link::Undetermined && !is_gear(d))),
             ];
-            for (header, items) in columns.into_iter().filter(|(_, v)| !v.is_empty()) {
+            let mut index_of = std::collections::HashMap::new();
+            for (header, group_kind, items) in columns.into_iter().filter(|(_, _, v)| !v.is_empty()) {
                 let parent = match header {
                     Some(h) => {
                         let idx = g.push(blank(format!("grp:{h}"), h.into(), Role::Group));
-                        g.links.push((top, idx, true));
+                        g.links.push((top, idx, group_link(group_kind)));
                         idx
                     }
                     None => top,
                 };
                 for i in items {
                     let idx = g.push(device_node(devices, i, l));
-                    g.links.push((parent, idx, header.is_some() && devices[i].link != Link::Known));
+                    index_of.insert(devices[i].ip, idx);
+                    g.links.push((parent, idx, devices[i].link_info));
+                }
+            }
+            for &i in &others {
+                if let Some(parent_ip) = behind(&devices[i]) {
+                    let idx = g.push(device_node(devices, i, l));
+                    // Le point de passage est lui-même dans une colonne (sinon : sous la passerelle).
+                    let parent = index_of.get(&parent_ip).copied().unwrap_or(top);
+                    g.links.push((parent, idx, devices[i].link_info));
                 }
             }
         }
@@ -487,8 +542,8 @@ fn place_grid(g: &mut Graph) {
 }
 
 /// Schéma complet pour le mode demandé, positions normalisées (coin à la marge).
-pub fn layout(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy) -> Layout {
-    let mut g = build(devices, l, kind, by);
+pub fn layout(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy, upstream: Option<Ipv4Addr>) -> Layout {
+    let mut g = build(devices, l, kind, by, upstream);
     let kids = children_of(&g);
     let rail = match kind {
         LayoutKind::Tree | LayoutKind::Clusters => tree_positions(&mut g, &kids),
@@ -504,13 +559,13 @@ pub fn layout(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy) -
     let edges = g
         .links
         .iter()
-        .map(|&(from, to, probable)| {
+        .map(|&(from, to, info)| {
             let route = match kind {
                 LayoutKind::Radial => RouteStyle::Straight,
                 _ if rail[to] => RouteStyle::Rail,
                 _ => RouteStyle::Elbow,
             };
-            Edge { from, to, probable, route }
+            Edge { from, to, probable: info.is_probable(), info, route }
         })
         .collect();
     Layout { nodes: g.nodes, edges, width: 0.0, height: 0.0 }.normalized()
@@ -525,11 +580,13 @@ mod tests {
     fn dev(ip: &str, mac: &str, gateway: bool, me: bool) -> Device {
         let mac = Mac::parse(mac).unwrap();
         let (kind, certain, link) = classify(&mac, None, &Default::default(), gateway, me);
-        Device { ip: ip.parse().unwrap(), mac, vendor: None, name: None, ports: Default::default(), kind, certain, link, extra: Default::default() }
+        let mut d = Device { ip: ip.parse().unwrap(), mac, vendor: None, name: None, ports: Default::default(), kind, certain, link, extra: Default::default(), link_info: Default::default() };
+        d.link_info = crate::links::base_link(&d, crate::scan::AdapterKind::Ethernet);
+        d
     }
 
     fn labels() -> Labels<'static> {
-        Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", unknown_vendor: "-", kind: &|k| format!("{k:?}") }
+        Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") }
     }
 
     fn sample() -> Vec<Device> {
@@ -564,7 +621,7 @@ mod tests {
 
     #[test]
     fn tree_has_router_under_internet_and_groups_below() {
-        let l = layout(&sample(), &labels(), LayoutKind::Tree, ClusterBy::Subnet);
+        let l = layout(&sample(), &labels(), LayoutKind::Tree, ClusterBy::Subnet, None);
         assert_eq!(l.nodes[0].role, Role::Internet);
         assert_eq!(l.nodes[1].kind, Some(Kind::Router));
         // Internet→routeur, routeur→PC, routeur→Wi-Fi, Wi-Fi→téléphone, routeur→?, ?→inconnu
@@ -577,7 +634,7 @@ mod tests {
     fn every_mode_is_clean_for_small_and_large_networks() {
         for kind in LayoutKind::ALL {
             for n in [0, 1, 5, 12, 40] {
-                let l = layout(&many(n), &labels(), kind, ClusterBy::Kind);
+                let l = layout(&many(n), &labels(), kind, ClusterBy::Kind, None);
                 assert_eq!(l.nodes.iter().filter(|x| x.role == Role::Device).count(), n + 1, "{kind:?} {n}");
                 no_overlap_and_inside(&l);
                 assert!(l.edges.iter().all(|e| e.from < l.nodes.len() && e.to < l.nodes.len()));
@@ -587,7 +644,7 @@ mod tests {
 
     #[test]
     fn many_leaves_are_stacked_in_columns() {
-        let l = layout(&many(40), &labels(), LayoutKind::Tree, ClusterBy::Subnet);
+        let l = layout(&many(40), &labels(), LayoutKind::Tree, ClusterBy::Subnet, None);
         // 40 appareils indéterminés : 5 colonnes de 8, pas une ligne de 40.
         assert!(l.width < 8.0 * (NODE_W + GAP_X));
         assert!(l.edges.iter().any(|e| e.route == RouteStyle::Rail));
@@ -597,22 +654,22 @@ mod tests {
     fn clusters_group_by_the_chosen_criterion() {
         let mut devices = many(4);
         devices[3].ip = "10.0.0.7".parse().unwrap();
-        let l = layout(&devices, &labels(), LayoutKind::Clusters, ClusterBy::Subnet);
+        let l = layout(&devices, &labels(), LayoutKind::Clusters, ClusterBy::Subnet, None);
         let heads: Vec<&str> = l.nodes.iter().filter(|n| n.role == Role::Group).map(|n| n.title.as_str()).collect();
         assert_eq!(heads, ["10.0.0.0/24 (1)", "192.168.1.0/24 (3)"]);
-        let by_kind = layout(&devices, &labels(), LayoutKind::Clusters, ClusterBy::Kind);
+        let by_kind = layout(&devices, &labels(), LayoutKind::Clusters, ClusterBy::Kind, None);
         assert_eq!(by_kind.nodes.iter().filter(|n| n.role == Role::Group).count(), 1);
     }
 
     #[test]
     fn radial_links_are_straight() {
-        let l = layout(&many(8), &labels(), LayoutKind::Radial, ClusterBy::Subnet);
+        let l = layout(&many(8), &labels(), LayoutKind::Radial, ClusterBy::Subnet, None);
         assert!(l.edges.iter().all(|e| e.route == RouteStyle::Straight));
     }
 
     #[test]
     fn grid_has_no_individual_links() {
-        let l = layout(&many(10), &labels(), LayoutKind::Grid, ClusterBy::Subnet);
+        let l = layout(&many(10), &labels(), LayoutKind::Grid, ClusterBy::Subnet, None);
         assert_eq!(l.edges.len(), 1); // Internet → passerelle
         let xs: std::collections::BTreeSet<i32> = l.nodes.iter().map(|n| n.x as i32).collect();
         assert!(xs.len() > 1);
@@ -637,7 +694,7 @@ mod tests {
 
     #[test]
     fn offsets_move_nodes_and_grow_the_bounds() {
-        let l = layout(&sample(), &labels(), LayoutKind::Tree, ClusterBy::Subnet);
+        let l = layout(&sample(), &labels(), LayoutKind::Tree, ClusterBy::Subnet, None);
         let mut off = Offsets::new();
         off.insert(l.nodes[1].key.clone(), (500.0, 40.0));
         let moved = l.with_offsets(&off);
@@ -660,8 +717,36 @@ mod tests {
     }
 
     #[test]
+    fn polyline_distance() {
+        let line = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
+        assert_eq!(distance_to_polyline(&line, (5.0, 3.0)), 3.0);
+        assert_eq!(distance_to_polyline(&line, (13.0, 5.0)), 3.0);
+        assert_eq!(distance_to_polyline(&line, (-4.0, 3.0)), 5.0); // au-delà du début : distance au point
+    }
+
+    #[test]
+    fn devices_behind_a_powerline_hang_under_it_and_double_nat_adds_a_node() {
+        use crate::links::LinkInfo;
+        let mut devices = many(2);
+        devices[1].kind = Kind::Powerline;
+        devices[1].link = Link::Undetermined;
+        let behind_ip = devices[1].ip;
+        devices[2].link_info = LinkInfo { behind: Some(behind_ip), ..LinkInfo::default() };
+        let l = layout(&devices, &labels(), LayoutKind::Tree, ClusterBy::Subnet, Some("10.0.0.1".parse().unwrap()));
+        let parent_of = |title_ip: &str| {
+            let idx = l.nodes.iter().position(|n| n.subtitle.starts_with(title_ip)).unwrap();
+            l.edges.iter().find(|e| e.to == idx).map(|e| l.nodes[e.from].subtitle.clone()).unwrap()
+        };
+        assert!(parent_of(&devices[2].ip.to_string()).starts_with(&behind_ip.to_string()));
+        // Internet → routeur amont (10.0.0.1) → passerelle.
+        assert_eq!(l.nodes[1].subtitle, "10.0.0.1");
+        assert!(parent_of("192.168.1.1").starts_with("10.0.0.1"));
+        no_overlap_and_inside(&l);
+    }
+
+    #[test]
     fn empty_network_still_has_internet() {
-        let l = layout(&[], &labels(), LayoutKind::Tree, ClusterBy::Subnet);
+        let l = layout(&[], &labels(), LayoutKind::Tree, ClusterBy::Subnet, None);
         assert_eq!(l.nodes.len(), 1);
         assert!(l.width > 0.0 && l.height > 0.0);
     }

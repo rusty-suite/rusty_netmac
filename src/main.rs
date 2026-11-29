@@ -14,6 +14,7 @@ mod icons;
 mod export;
 mod job;
 mod lang;
+mod links;
 mod mac;
 mod names;
 mod probe;

@@ -2,9 +2,11 @@
 //! noms, types déduits.
 
 use crate::device::{classify, Device, Os};
+use crate::{links, names, probe};
 use crate::scan::{self, LocalNet, Progress};
 use crate::target::Resolved;
 use std::collections::HashSet;
+use std::net::Ipv4Addr;
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -13,6 +15,8 @@ pub struct ScanResult {
     /// Réseau ou plage balayé (affiché et repris dans les exports).
     pub scope: String,
     pub devices: Vec<Device>,
+    /// Routeur privé entre la passerelle et Internet (double NAT), si le suivi de route en a vu un.
+    pub upstream: Option<Ipv4Addr>,
     /// Date du balayage (affichée et reprise dans les exports).
     pub when: String,
 }
@@ -27,7 +31,12 @@ pub enum Event {
 pub struct Options {
     /// Lecture du système (TTL) et des noms mDNS / NetBIOS : désactivée par défaut.
     pub os_detect: bool,
+    /// Déduction de topologie : plusieurs échos par appareil (latence, gigue) et suivi de route.
+    pub deduce: bool,
 }
+
+/// Échos par appareil pour mesurer latence et gigue.
+const PINGS_FOR_LATENCY: u32 = 5;
 
 /// Balaie la cible choisie (carte ou plage) et rien d'autre.
 pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
@@ -49,7 +58,7 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     let mut table = scan::neighbors();
     // Les entrées hors de la cible (autres interfaces) ne font pas partie du schéma.
     let scanned: HashSet<_> = hosts.into_iter().collect();
-    let in_net = |ip: &std::net::Ipv4Addr| scanned.contains(ip) || Some(*ip) == net.gateway;
+    let in_net = |ip: &Ipv4Addr| scanned.contains(ip) || Some(*ip) == net.gateway;
     table.retain(|(ip, _)| in_net(ip));
     if let Some(mac) = net.mac {
         table.push((net.address, mac));
@@ -72,38 +81,92 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
             let is_gateway = Some(ip) == net.gateway;
             let is_self = ip == net.address;
             let (kind, certain, link) = classify(&mac, vendor.as_deref(), &ports, is_gateway, is_self);
-            Device { ip, mac, vendor, name, ports, kind, certain, link, extra: Default::default() }
+            Device { ip, mac, vendor, name, ports, kind, certain, link, extra: Default::default(), link_info: Default::default() }
         })
         .collect();
     let mut devices: Vec<Device> = devices;
-    if options.os_detect {
+    let mut upstream = None;
+    if options.os_detect || options.deduce {
         let _ = tx.send(Event::Progress(Progress::Identifying));
-        identify(&mut devices, net.address);
+        let hops = measure(&mut devices, net.address, options);
+        upstream = net.gateway.and_then(|gw| probe::upstream_router(&hops, gw));
+    }
+    if options.os_detect {
+        read_names(&mut devices, net.address);
+    }
+    if options.deduce {
+        links::deduce(&mut devices, net.kind);
+    } else {
+        // Sans déduction : lien de base seulement (rôles, type, adresse MAC).
+        for d in devices.iter_mut() {
+            d.link_info = links::base_link(d, net.kind);
+        }
     }
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, when })));
+    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, when })));
 }
 
-/// Lecture facultative : un écho par appareil (TTL → famille de système) et les noms
-/// annoncés en mDNS et NetBIOS. Cet ordinateur est ignoré (on connaît déjà son rôle).
-fn identify(devices: &mut [Device], own: std::net::Ipv4Addr) {
+/// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie),
+/// plus le suivi de route vers Internet, menés en même temps. Cet ordinateur est ignoré.
+/// Renvoie les sauts du suivi de route (vide sans déduction).
+fn measure(devices: &mut [Device], own: Ipv4Addr, options: Options) -> Vec<Option<Ipv4Addr>> {
     let ips: Vec<_> = devices.iter().map(|d| d.ip).filter(|ip| *ip != own).collect();
-    let pings = crate::probe::ping_all(&ips, 1);
+    let count = if options.deduce { PINGS_FOR_LATENCY } else { 1 };
+    let (pings, hops) = std::thread::scope(|s| {
+        let trace = options.deduce.then(|| s.spawn(probe::trace));
+        let pings = probe::ping_all(&ips, count);
+        (pings, trace.and_then(|t| t.join().ok()).unwrap_or_default())
+    });
+    for d in devices.iter_mut() {
+        let Some(p) = pings.get(&d.ip) else { continue };
+        d.extra.latency = p.latency();
+        if options.os_detect {
+            d.extra.ttl = p.ttl;
+            d.extra.os = p.ttl.and_then(Os::from_ttl);
+            d.refine_with_os();
+        }
+    }
+    hops
+}
+
+/// Noms annoncés par les appareils eux-mêmes (mDNS, NetBIOS), une requête chacun.
+fn read_names(devices: &mut [Device], own: Ipv4Addr) {
     let names: Vec<(Option<String>, Option<String>)> = std::thread::scope(|s| {
         let handles: Vec<_> = devices
             .iter()
             .map(|d| {
                 let ip = d.ip;
-                s.spawn(move || if ip == own { (None, None) } else { (crate::names::mdns_name(ip), crate::names::netbios_name(ip)) })
+                s.spawn(move || if ip == own { (None, None) } else { (names::mdns_name(ip), names::netbios_name(ip)) })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap_or((None, None))).collect()
     });
     for (d, (mdns, netbios)) in devices.iter_mut().zip(names) {
-        d.extra.ttl = pings.get(&d.ip).and_then(|p| p.ttl);
-        d.extra.os = d.extra.ttl.and_then(Os::from_ttl);
         d.extra.mdns = mdns;
         d.extra.netbios = netbios;
-        d.refine_with_os();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Machine réelle : balayage complet de bout en bout avec toutes les options.
+    /// Rien d'adressé n'est affiché, seulement des comptes. `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_full_scan_with_all_options() {
+        let nets = scan::local_nets();
+        let target = crate::target::resolve(&Default::default(), &nets).expect("cible");
+        let (tx, rx) = std::sync::mpsc::channel();
+        run(tx, target, Options { os_detect: true, deduce: true });
+        let result = rx.iter().find_map(|e| if let Event::Done(r) = e { Some(r) } else { None }).unwrap().expect("balayage");
+        assert!(!result.devices.is_empty());
+        let gw = result.devices.iter().find(|d| d.kind == crate::device::Kind::Router).expect("passerelle");
+        assert_eq!(gw.link_info.confidence, links::Confidence::Certain);
+        let measured = result.devices.iter().filter(|d| d.extra.latency.is_some()).count();
+        let kinds: Vec<_> = result.devices.iter().map(|d| d.link_info.kind).collect();
+        println!("appareils={} mesures={} liens={:?} double_nat={}", result.devices.len(), measured, kinds, result.upstream.is_some());
+        assert!(measured > 0);
     }
 }

@@ -4,7 +4,9 @@
 //! (passerelle, cet ordinateur). Une déduction n'est jamais présentée comme certaine :
 //! seuls la passerelle et cet ordinateur sont « sûrs », le reste est « probable ».
 
+use crate::links::LinkInfo;
 use crate::mac::Mac;
+use crate::probe::Latency;
 use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 
@@ -111,6 +113,8 @@ pub struct Extras {
     pub mdns: Option<String>,
     /// Nom NetBIOS (Windows, Samba, NAS).
     pub netbios: Option<String>,
+    /// Latence et gigue de quelques échos (déduction de topologie).
+    pub latency: Option<Latency>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -124,6 +128,8 @@ pub struct Device {
     /// `true` si le type est certain (passerelle, cet ordinateur).
     pub certain: bool,
     pub link: Link,
+    /// Nature du lien vers ce qui porte l'appareil, avec confiance et indice.
+    pub link_info: LinkInfo,
     pub extra: Extras,
 }
 
@@ -170,15 +176,6 @@ fn vendor_words(kind: Kind) -> &'static [&'static str] {
 
 fn has(vendor: &str, kind: Kind) -> bool {
     vendor_words(kind).iter().any(|w| vendor.contains(w))
-}
-
-/// Type d'un appareil d'après son seul fabricant (ordre de priorité fixe : les types
-/// les plus précis d'abord). `None` si le nom ne dit rien.
-pub fn kind_from_vendor(vendor: &str) -> Option<Kind> {
-    const ORDER: [Kind; 10] =
-        [Kind::Printer, Kind::Camera, Kind::Nas, Kind::Powerline, Kind::Switch, Kind::Media, Kind::Iot, Kind::NetworkGear, Kind::Computer, Kind::Phone];
-    let v = vendor.to_ascii_lowercase();
-    ORDER.into_iter().find(|k| has(&v, *k))
 }
 
 /// Déduit le type et le raccordement probable d'un appareil.
@@ -273,11 +270,10 @@ mod tests {
             ("Hikvision Digital", Kind::Camera),
         ];
         for (vendor, kind) in cases {
-            assert_eq!(kind_from_vendor(vendor), Some(kind), "{vendor}");
-            // classify (sans ports ni adresse aléatoire) donne le même type.
+            // Sans ports ni adresse aléatoire : le seul fabricant (OUI) donne le type.
             assert_eq!(classify(&mac(), Some(vendor), &ports(&[]), false, false).0, kind, "{vendor}");
         }
-        assert_eq!(kind_from_vendor("Totally Unknown Co"), None);
+        assert_eq!(classify(&mac(), Some("Totally Unknown Co"), &ports(&[]), false, false).0, Kind::Unknown);
     }
 
     #[test]
@@ -307,6 +303,7 @@ mod tests {
             kind: Kind::Unknown,
             certain: false,
             link: Link::Undetermined,
+            link_info: Default::default(),
             extra: Extras { os: Some(Os::Windows), ..Default::default() },
         };
         d.refine_with_os();
@@ -328,6 +325,7 @@ mod tests {
             kind: Kind::Unknown,
             certain: false,
             link: Link::Undetermined,
+            link_info: Default::default(),
             extra: Extras { netbios: Some("PC-SALON".into()), ..Default::default() },
         };
         assert_eq!(d.title(), "PC-SALON");

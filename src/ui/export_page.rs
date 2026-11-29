@@ -55,7 +55,9 @@ fn save(app: &mut App, kind: Kind) {
             ("when", &result.when),
         ],
     );
-    let svg = export::svg(&layout, &title, &subtitle);
+    let link_label = |k: crate::links::LinkKind| lang.t(k.key());
+    let tip = |i: &crate::links::LinkInfo| app.link_tip(i);
+    let svg = export::svg(&layout, &export::SvgText { title: &title, subtitle: &subtitle, link_label: &link_label, tip: &tip });
     let kind_label = |k: crate::device::Kind| lang.t(k.key());
     let (ext, data): (&str, Result<Vec<u8>, String>) = match kind {
         Kind::Png => ("png", export::png(&svg)),
@@ -76,6 +78,7 @@ fn save(app: &mut App, kind: Kind) {
                     &lang.t("devices.col_ports"),
                 ],
                 kind: &kind_label,
+                link: &link_label,
                 probable: &lang.t("export.probable"),
                 certain: &lang.t("export.certain"),
                 note: &lang.t("devices.limits"),

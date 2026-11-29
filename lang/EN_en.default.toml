@@ -23,11 +23,12 @@ identifying = "Reading system and names..."
 
 [map]
 summary = "{count} device(s) on {network} ({interface}), {when}"
-legend = "Solid line: known link. Dashed line: probable link (unmanaged switches and Wi-Fi cannot be seen from the network). A type followed by « ? » is deduced."
+legend = "Solid line: link known for certain. Dashed line: probable link, hover it to see the clue used (unmanaged switches cannot be seen from the network). A type followed by « ? » is deduced."
 internet = "Internet"
 network_gear = "Network equipment"
 wifi = "Wi-Fi (probable)"
 undetermined = "Wired or Wi-Fi (undetermined)"
+upstream = "Upstream router (double NAT)"
 
 [kind]
 router = "Router / gateway"
@@ -136,3 +137,35 @@ os_detect = "Detect the operating system"
 os_detect_help = "One ping per device (TTL) and mDNS / NetBIOS name requests. Light, nothing intrusive. Off by default."
 on = "On"
 off = "Off"
+deduce = "Deduce the topology"
+deduce_help = "Five pings per device (latency, jitter) and a short trace towards a public address to spot a second router. ICMP only."
+
+[link]
+cable = "cable"
+wifi = "Wi-Fi"
+powerline = "powerline"
+unknown = "unknown"
+tip = "Link: {kind} ({confidence})
+Clue: {clue}"
+latency = "Latency {mean} ms, jitter {jitter} ms"
+behind = "Probably behind {ip}"
+
+[confidence]
+low = "weak clue"
+medium = "probable"
+certain = "certain"
+
+[clue]
+none = "No clue: the link cannot be told from the network"
+gateway = "Default route of the system"
+own_adapter = "Network adapter type of this computer"
+vendor_powerline = "The maker (OUI) builds powerline adapters"
+random_mac = "Random MAC address: typical of a phone on Wi-Fi"
+typical_wifi = "This kind of device is most often on Wi-Fi"
+high_jitter = "High jitter on the pings: typical of Wi-Fi"
+low_latency = "Very low, steady latency: typical of a cable"
+extra_latency = "Steady extra latency: a powerline or repeater hop is possible"
+latency_group = "Same latency profile as a powerline or repeater: probably behind it"
+same_mac = "Same MAC address for several IP addresses: repeater or ARP proxy"
+proxy_arp = "Answers with the gateway's MAC address: ARP proxy of the router"
+double_nat = "A private router sits before the Internet: double NAT"
