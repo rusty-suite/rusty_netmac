@@ -50,7 +50,7 @@ pub fn svg(layout: &Layout, title: &str, subtitle: &str) -> String {
         xml(subtitle)
     );
     for e in &layout.edges {
-        let pts = crate::topology::route(&layout.nodes[e.from], &layout.nodes[e.to]);
+        let pts = crate::topology::route(&layout.nodes[e.from], &layout.nodes[e.to], e.route);
         let d: Vec<String> = pts.iter().enumerate().map(|(i, (x, y))| format!("{}{x} {y}", if i == 0 { "M" } else { "L" })).collect();
         let dash = if e.probable { " stroke-dasharray=\"6 5\"" } else { "" };
         s.push_str(&format!(
@@ -176,7 +176,7 @@ pub fn json(result: &ScanResult) -> String {
 mod tests {
     use super::*;
     use crate::device::Device;
-    use crate::topology::{layout, Labels};
+    use crate::topology::{layout, ClusterBy, Labels, LayoutKind};
 
     fn sample() -> (ScanResult, Layout) {
         use crate::device::classify;
@@ -188,8 +188,8 @@ mod tests {
         };
         let devices = vec![mk("192.168.1.1", "00:11:22:33:44:01", true, false), mk("192.168.1.30", "DA:11:22:33:44:03", false, false)];
         let net = crate::scan::LocalNet::example();
-        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", kind: &|k| format!("{k:?}") };
-        let lay = layout(&devices, &labels);
+        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
+        let lay = layout(&devices, &labels, LayoutKind::Tree, ClusterBy::Subnet).normalized();
         (ScanResult { net, scope: "192.168.1.20/24".into(), devices, when: "2026-11-28 12:00".into() }, lay)
     }
 
@@ -200,6 +200,22 @@ mod tests {
         assert!(s.contains("Réseau &lt;test&gt;"));
         assert!(s.contains("stroke-dasharray"));
         assert!(tree(&s).is_ok());
+    }
+
+    /// Chaque mode d'affichage s'exporte en SVG valide, rendu en PNG, avec un nœud déplacé à la main.
+    #[test]
+    fn every_layout_mode_exports() {
+        let (r, _) = sample();
+        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
+        for kind in LayoutKind::ALL {
+            let mut off = crate::topology::Offsets::new();
+            let base = layout(&r.devices, &labels, kind, ClusterBy::Vendor);
+            off.insert(base.nodes[1].key.clone(), (-400.0, 90.0));
+            let lay = base.with_offsets(&off).normalized();
+            let s = svg(&lay, "t", "s");
+            assert!(tree(&s).is_ok(), "{kind:?}");
+            assert_eq!(&png(&s).unwrap()[1..4], b"PNG");
+        }
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 fn save(app: &mut App, kind: Kind) {
     let Some(result) = app.result.clone() else { return };
     let lang = app.lang.clone();
-    let layout = app.layout();
+    let layout = app.export_layout();
     let title = lang.t("export.title");
     let subtitle = lang.tf(
         "map.summary",
