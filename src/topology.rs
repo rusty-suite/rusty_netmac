@@ -18,6 +18,8 @@ pub const NODE_H: f32 = 54.0;
 pub const GAP_X: f32 = 30.0;
 pub const GAP_Y: f32 = 26.0;
 pub const MARGIN: f32 = 24.0;
+/// Retrait du texte d'un cadre qui porte une icône (même valeur à l'écran et dans les exports).
+pub const ICON_SPACE: f32 = 42.0;
 pub const MIN_ZOOM: f32 = 0.08;
 pub const MAX_ZOOM: f32 = 3.0;
 /// Enfants feuilles empilés par colonne avant d'ouvrir une nouvelle colonne.
@@ -523,7 +525,7 @@ mod tests {
     fn dev(ip: &str, mac: &str, gateway: bool, me: bool) -> Device {
         let mac = Mac::parse(mac).unwrap();
         let (kind, certain, link) = classify(&mac, None, &Default::default(), gateway, me);
-        Device { ip: ip.parse().unwrap(), mac, vendor: None, name: None, ports: Default::default(), kind, certain, link }
+        Device { ip: ip.parse().unwrap(), mac, vendor: None, name: None, ports: Default::default(), kind, certain, link, extra: Default::default() }
     }
 
     fn labels() -> Labels<'static> {

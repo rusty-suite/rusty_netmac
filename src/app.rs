@@ -37,6 +37,9 @@ pub struct Settings {
     /// Critère de regroupement du mode clusters.
     #[serde(default)]
     pub cluster_by: ClusterBy,
+    /// Lecture du système (TTL) et des noms mDNS / NetBIOS : désactivée par défaut.
+    #[serde(default)]
+    pub os_detect: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +149,8 @@ impl App {
             }
         };
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || job::run(tx, resolved));
+        let options = job::Options { os_detect: self.settings.os_detect };
+        std::thread::spawn(move || job::run(tx, resolved, options));
         self.scan_rx = Some(rx);
         self.error = None;
         self.progress = None;
@@ -304,6 +308,7 @@ impl App {
         // avec les autres paramètres et lu au démarrage (voir `check_updates`).
         let mut show_settings = self.show_settings;
         let mut check_updates = self.settings.common.check_updates;
+        let mut os_detect = self.settings.os_detect;
         ui_kit::dialog(
             ctx,
             "settings",
@@ -319,10 +324,23 @@ impl App {
                     &lang.t("kit.update_on"),
                     &lang.t("kit.update_off"),
                 );
+                ui_kit::row_separator(ui);
+                ui_kit::update_toggle_row(
+                    ui,
+                    &mut os_detect,
+                    &lang.t("settings.os_detect"),
+                    &lang.t("settings.os_detect_help"),
+                    &lang.t("settings.on"),
+                    &lang.t("settings.off"),
+                );
             },
             |_| {},
         );
         self.show_settings = show_settings;
+        if os_detect != self.settings.os_detect {
+            self.settings.os_detect = os_detect;
+            self.save_settings();
+        }
         if check_updates != self.settings.common.check_updates {
             self.settings.common.check_updates = check_updates;
             self.save_settings();

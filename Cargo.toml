@@ -25,6 +25,8 @@ rfd = "0.15"
 # Interface active et passerelle (sans pilote de capture)
 netdev = "0.31"
 dns-lookup = "2"
+# Police des icônes (déjà utilisée par le kit) : intégrée aussi aux exports SVG/PNG/PDF
+egui-phosphor = "0.9"
 # Base des fabricants compressée (data/oui.tsv.gz)
 flate2 = "1"
 # Exports PNG et PDF du schéma, rendus depuis le SVG (même dessin partout)

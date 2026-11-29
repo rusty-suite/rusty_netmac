@@ -3198,6 +3198,7 @@ dependencies = [
  "dns-lookup",
  "eframe",
  "egui",
+ "egui-phosphor",
  "flate2",
  "ico",
  "image",

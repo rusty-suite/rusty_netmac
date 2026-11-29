@@ -199,6 +199,8 @@ pub fn neighbors() -> Vec<(Ipv4Addr, Mac)> {
 pub enum Progress {
     Probed { done: usize, total: usize },
     Naming,
+    /// Lecture facultative du système et des noms annoncés (réglage activé).
+    Identifying,
 }
 
 /// Balaye le sous-réseau : réveil ARP et ports ouverts par adresse.
