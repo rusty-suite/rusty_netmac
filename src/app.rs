@@ -2,8 +2,10 @@
 
 use crate::job::{self, Event, ScanResult};
 use crate::lang::{self, Lang};
-use crate::scan::Progress;
-use crate::topology::{self, Labels, Layout};
+use crate::scan::{self, LocalNet, Progress};
+use crate::target::{self, TargetChoice};
+use crate::topology::{self, ClusterBy, Labels, Layout, LayoutKind};
+use crate::ui::map::MapState;
 use rusty_core::settings::CommonSettings;
 use rusty_core::update::{self, Release};
 use rusty_ui::rusty_logo::{Logo, LogoAnim};
@@ -22,22 +24,60 @@ pub fn user_agent() -> String {
     format!("{APP_ID}/{VERSION}")
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub common: CommonSettings,
+    /// Réseau à analyser : carte principale, carte au choix ou plage manuelle.
+    #[serde(default)]
+    pub target: TargetChoice,
+    /// Mode d'affichage du schéma (arbre, clusters, radial, grille).
+    #[serde(default)]
+    pub layout: LayoutKind,
+    /// Critère de regroupement du mode clusters.
+    #[serde(default)]
+    pub cluster_by: ClusterBy,
+    /// Lecture du système (TTL) et des noms mDNS / NetBIOS : désactivée par défaut.
+    #[serde(default)]
+    pub os_detect: bool,
+    /// Déduction de topologie (échos répétés, suivi de route) : activée par défaut, ICMP seulement.
+    #[serde(default = "default_true")]
+    pub deduce_topology: bool,
+    /// Corrections « placé derrière… » (MAC de l'appareil → MAC du parent), rejouées à chaque balayage.
+    #[serde(default)]
+    pub placements: crate::links::Placements,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            common: Default::default(),
+            target: Default::default(),
+            layout: Default::default(),
+            cluster_by: Default::default(),
+            os_detect: false,
+            deduce_topology: true,
+            placements: Default::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Map,
     Devices,
+    Info,
     Export,
 }
 
-pub const SECTIONS: [(Section, &str, &str); 3] = [
+pub const SECTIONS: [(Section, &str, &str); 4] = [
     (Section::Map, "nav.map", ui_kit::icons::TOPOLOGY),
     (Section::Devices, "nav.devices", ui_kit::icons::NETWORK),
+    (Section::Info, "nav.info", ui_kit::icons::DNS),
     (Section::Export, "nav.export", ui_kit::icons::DOWNLOAD),
 ];
 
@@ -56,11 +96,17 @@ pub struct App {
     net_rx: Option<Receiver<bool>>,
     lang_rx: Option<Receiver<Result<usize, String>>>,
     pub update: Option<Release>,
-    update_rx: Option<Receiver<Result<Option<Release>, String>>>,
+    update_rx: Option<Receiver<update::UpdateStatus>>,
+    /// Vérification manuelle en cours (bouton « Vérifier maintenant »).
+    manual_check: bool,
     pub install_rx: Option<Receiver<Result<(), String>>>,
     args_rx: Receiver<Vec<String>>,
 
     pub section: Section,
+    /// Cartes réseau disponibles (relues au démarrage, au rafraîchissement et à chaque balayage).
+    pub nets: Vec<LocalNet>,
+    /// Vue du schéma (zoom, décalage, cadres déplacés).
+    pub map: MapState,
     pub result: Option<ScanResult>,
     pub error: Option<&'static str>,
     pub progress: Option<Progress>,
@@ -97,9 +143,12 @@ impl App {
             lang_rx: None,
             update: None,
             update_rx: None,
+            manual_check: false,
             install_rx: None,
             args_rx,
             section: Section::Map,
+            nets: scan::local_nets(),
+            map: MapState::default(),
             result: None,
             error: None,
             progress: None,
@@ -120,15 +169,29 @@ impl App {
         if self.scanning() {
             return;
         }
+        self.nets = scan::local_nets();
+        let resolved = match target::resolve(&self.settings.target, &self.nets) {
+            Ok(r) => r,
+            Err(e) => {
+                self.error = Some(e.key());
+                return;
+            }
+        };
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || job::run(tx));
+        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology, placements: self.settings.placements.clone() };
+        std::thread::spawn(move || job::run(tx, resolved, options));
         self.scan_rx = Some(rx);
         self.error = None;
         self.progress = None;
         self.logo.start(now);
     }
 
-    /// Schéma du dernier balayage, libellés dans la langue active.
+    /// Schéma tel qu'exporté : mode choisi, cadres déplacés à la main, recalé sur la marge.
+    pub fn export_layout(&self) -> Layout {
+        self.layout().with_offsets(&self.map.offsets).normalized()
+    }
+
+    /// Schéma du dernier balayage dans le mode choisi, libellés dans la langue active.
     pub fn layout(&self) -> Layout {
         let devices = self.result.as_ref().map(|r| r.devices.as_slice()).unwrap_or(&[]);
         let lang = &self.lang;
@@ -140,9 +203,48 @@ impl App {
                 network_gear: &lang.t("map.network_gear"),
                 wifi: &lang.t("map.wifi"),
                 undetermined: &lang.t("map.undetermined"),
+                upstream: &lang.t("map.upstream"),
+                unknown_vendor: &lang.t("devices.no_vendor"),
                 kind: &kind,
             },
+            self.settings.layout,
+            self.settings.cluster_by,
+            self.result.as_ref().and_then(|r| r.upstream),
         )
+    }
+
+    /// Info-bulle d'un lien : nature, confiance et indice utilisé.
+    pub fn link_tip(&self, info: &crate::links::LinkInfo) -> String {
+        let l = &self.lang;
+        let mut tip = l.tf("link.tip", &[("kind", &l.t(info.kind.key())), ("confidence", &l.t(info.confidence.key())), ("clue", &l.t(info.clue.key()))]);
+        if let Some(ip) = info.behind {
+            tip.push('\n');
+            tip.push_str(&l.tf("link.behind", &[("ip", &ip.to_string())]));
+        }
+        tip
+    }
+
+    /// Place `child` derrière `parent` (adresses MAC), ou retire le placement si `parent` est `None`.
+    /// Le résultat affiché est recalculé tout de suite, sans nouveau balayage.
+    pub fn set_placement(&mut self, child: String, parent: Option<String>) {
+        match parent {
+            Some(p) => self.settings.placements.insert(child.clone(), p),
+            None => self.settings.placements.remove(&child),
+        };
+        self.reapply_placements();
+    }
+
+    /// Efface toutes les corrections manuelles.
+    pub fn clear_placements(&mut self) {
+        self.settings.placements.clear();
+        self.reapply_placements();
+    }
+
+    fn reapply_placements(&mut self) {
+        self.save_settings();
+        if let Some(r) = &mut self.result {
+            crate::links::recompute(&mut r.devices, r.net.kind, r.deduced, &self.settings.placements);
+        }
     }
 
     pub fn save_settings(&self) {
@@ -164,7 +266,8 @@ impl App {
                 Event::Progress(p) => self.progress = Some(p),
                 Event::Done(r) => {
                     self.scan_rx = None;
-                    self.progress = None;
+                    // Le « terminé » reste affiché (voir `update`), puis disparaît.
+                    self.progress = if r.is_ok() { Some(Progress::Finished) } else { None };
                     match r {
                         Ok(result) => {
                             self.logo.finish(true, now);
@@ -193,8 +296,9 @@ impl App {
                 self.lang_rx = Some(rx);
                 if self.settings.common.check_updates {
                     let (tx, rx) = mpsc::channel();
+                    let dir = self.work_dir.clone();
                     std::thread::spawn(move || {
-                        let _ = tx.send(update::check(APP_ID, APP_ID, VERSION, &user_agent()).map_err(|e| e.to_string()));
+                        let _ = tx.send(update::check_throttled(&dir, APP_ID, APP_ID, VERSION, &user_agent()));
                     });
                     self.update_rx = Some(rx);
                 }
@@ -208,9 +312,22 @@ impl App {
         }
         if let Some(result) = self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.update_rx = None;
+            let manual = std::mem::take(&mut self.manual_check);
             match result {
-                Ok(release) => self.update = release,
-                Err(e) => log::warn!("Vérification des mises à jour impossible : {e}"),
+                update::UpdateStatus::Available(release) => {
+                    self.update = Some(release);
+                    if manual {
+                        self.show_update = true;
+                    }
+                }
+                update::UpdateStatus::UpToDate if manual => {
+                    self.toasts.push(Tone::Success, self.lang.t("kit.update_check_now"), self.lang.t("kit.update_up_to_date"));
+                }
+                update::UpdateStatus::RateLimited => {
+                    self.toasts.push(Tone::Warning, self.lang.t("kit.check_updates"), self.lang.t("kit.update_rate_limited"));
+                }
+                update::UpdateStatus::Failed(e) => log::warn!("Vérification des mises à jour impossible : {e}"),
+                update::UpdateStatus::UpToDate => {}
             }
         }
         if let Some(result) = self.install_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -231,6 +348,20 @@ impl App {
         if self.args_rx.try_iter().count() > 0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+    }
+
+    /// Bouton « Vérifier maintenant » : ignore le délai de 24 h, en tâche de fond.
+    fn start_manual_check(&mut self) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (dir, ua) = (self.work_dir.clone(), user_agent());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(update::check_now(&dir, APP_ID, APP_ID, VERSION, &ua));
+        });
+        self.update_rx = Some(rx);
+        self.manual_check = true;
     }
 
     fn start_install(&mut self) {
@@ -271,6 +402,10 @@ impl App {
         // avec les autres paramètres et lu au démarrage (voir `check_updates`).
         let mut show_settings = self.show_settings;
         let mut check_updates = self.settings.common.check_updates;
+        let mut os_detect = self.settings.os_detect;
+        let mut deduce = self.settings.deduce_topology;
+        let mut check_now = false;
+        let checking = self.manual_check;
         ui_kit::dialog(
             ctx,
             "settings",
@@ -286,10 +421,39 @@ impl App {
                     &lang.t("kit.update_on"),
                     &lang.t("kit.update_off"),
                 );
+                if ui_kit::button_enabled(ui, !checking, &lang.t("kit.update_check_now"), ui_kit::ButtonKind::Secondary).clicked() {
+                    check_now = true;
+                }
+                ui_kit::row_separator(ui);
+                ui_kit::update_toggle_row(
+                    ui,
+                    &mut os_detect,
+                    &lang.t("settings.os_detect"),
+                    &lang.t("settings.os_detect_help"),
+                    &lang.t("settings.on"),
+                    &lang.t("settings.off"),
+                );
+                ui_kit::row_separator(ui);
+                ui_kit::update_toggle_row(
+                    ui,
+                    &mut deduce,
+                    &lang.t("settings.deduce"),
+                    &lang.t("settings.deduce_help"),
+                    &lang.t("settings.on"),
+                    &lang.t("settings.off"),
+                );
             },
             |_| {},
         );
         self.show_settings = show_settings;
+        if check_now {
+            self.start_manual_check();
+        }
+        if os_detect != self.settings.os_detect || deduce != self.settings.deduce_topology {
+            self.settings.os_detect = os_detect;
+            self.settings.deduce_topology = deduce;
+            self.save_settings();
+        }
         if check_updates != self.settings.common.check_updates {
             self.settings.common.check_updates = check_updates;
             self.save_settings();
@@ -309,6 +473,10 @@ impl eframe::App for App {
         self.zones.begin_frame(ctx);
         self.poll_kit(ctx);
         self.poll_scan(now);
+        // Fin de traitement : l'état final reste visible `FINAL_HOLD_SECS`, comme le logo.
+        if self.progress == Some(Progress::Finished) && !self.scanning() && !self.logo.showing(now) {
+            self.progress = None;
+        }
 
         let languages = self.lang.tf("kit.languages_count", &[("count", &rusty_core::lang::STEMS.len().to_string())]);
         let update_version = self.update.as_ref().map(|r| r.version.clone());
@@ -356,13 +524,14 @@ impl eframe::App for App {
         ui_kit::content(ctx, false, |ui| match self.section {
             Section::Map => crate::ui::map::show(self, ui),
             Section::Devices => crate::ui::devices::show(self, ui),
+            Section::Info => crate::ui::info::show(self, ui),
             Section::Export => crate::ui::export_page::show(self, ui),
         });
 
         self.kit_windows(ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
-        if self.scanning() {
+        if self.scanning() || self.progress.is_some() || self.logo.showing(now) {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }

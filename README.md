@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/img/logo-app-128.png" alt="Rusty NetMac" width="96"></p>
+
 # Rusty NetMac
 
 Map the local network from the MAC addresses of its devices: maker, deduced type,
@@ -8,14 +10,26 @@ Part of the **Rusty Suite**.
 
 ## What it does
 
-1. Finds the active network connection (address, mask, gateway).
-2. Wakes up every address of the subnet (at most 1024) so the system learns its MAC
+1. Lets you choose what to analyse: the main connection (default), any network adapter,
+   or a typed range (CIDR such as `192.168.1.0/24`, or `start-end`; a warning above a
+   /22, refused above a /20). Only that network is scanned.
+2. Wakes up every address of the range (1024 by default) so the system learns its MAC
    address, and tries a few common ports (web, file sharing, printing, remote desktop,
    cameras) to guess what each device is. **No administrator rights needed.**
 3. Reads the neighbour table of the system, looks up each maker in the IEEE registry
    (58 000+ blocks, built in) and resolves names (reverse DNS).
 4. Draws the map: Internet → gateway → this computer, network equipment, probable Wi-Fi
-   devices, and devices whose connection cannot be determined.
+   devices, and devices whose connection cannot be determined. Four layouts (tree,
+   clusters by subnet / maker / type, radial, grid), free pan, wheel zoom, movable boxes,
+   an icon per device type, and links typed cable / Wi-Fi / powerline / unknown with a
+   confidence level and the clue used (hover a dashed link).
+5. « Network info » page: gateway, DNS servers (internal or not), ARP table with names,
+   IPv6 neighbours.
+
+Light and read-only: ICMP echoes, ARP / NDP tables and DNS-level lookups only. Optional
+settings: operating-system detection (TTL, mDNS / NetBIOS names; off by default) and
+topology deduction (latency, repeater / powerline hints, double NAT). Passive frame
+capture (LLDP, CDP, HomePlug AV) is not implemented: it needs Npcap or root rights.
 
 ## What cannot be known (and is shown as such)
 
@@ -45,7 +59,9 @@ Font License (`assets/fonts/Inter-OFL.txt`).
 Cartographiez le réseau local à partir des adresses MAC : fabricant, type déduit,
 raccordement probable, noms ; export en image, PDF, SVG ou rapport Markdown.
 
-- Analyse sans droits administrateur (1024 adresses au plus).
+- Analyse sans droits administrateur ; réseau à analyser au choix (carte ou plage saisie).
+- Schéma interactif (arbre, regroupements, radial, grille), icônes, liens typés avec
+  niveau de confiance, page d'infos réseau (DNS, ARP, IPv6).
 - Registre IEEE intégré (plus de 58 000 blocs), noms DNS inverses.
 - Les switchs non administrables et les adresses MAC aléatoires ne sont pas détectables :
   ils sont présentés comme tels, avec des liens « probables » en pointillés.

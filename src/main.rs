@@ -10,15 +10,34 @@
 
 mod app;
 mod device;
+mod icons;
 mod export;
 mod job;
 mod lang;
+mod links;
 mod mac;
+mod names;
+mod netinfo;
+mod probe;
+mod range;
 mod scan;
+mod target;
 mod topology;
 mod ui;
 
 use rusty_core::{instance, journal, settings, update};
+
+/// PNG de l'icône de la fenêtre et de la barre des tâches (charte : `logo-app-256.png`).
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/img/logo-app-256.png");
+
+/// Icône de la fenêtre. Un PNG illisible donnait avant une icône vide sans aucun
+/// message ; on journalise maintenant l'erreur pour que l'absence soit diagnostiquable.
+fn window_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).unwrap_or_else(|e| {
+        log::warn!("icône de fenêtre illisible : {e}");
+        egui::IconData::default()
+    })
+}
 
 fn main() -> eframe::Result<()> {
     let work_dir = rusty_core::paths::data_dir(app::APP_ID);
@@ -44,7 +63,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([1100.0, 560.0])
             .with_min_inner_size([720.0, 440.0])
             .with_title(app::APP_NAME)
-            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/img/logo-app-256.png")).unwrap_or_default()),
+            .with_icon(window_icon()),
         // Centrée, 560 pt de haut : la fenêtre reste au-dessus de la barre des tâches
         // sur un écran 1080p à 150 % (le centrage ignore la barre des tâches).
         centered: true,
@@ -55,4 +74,15 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, lang, work_dir, settings, args_rx, rolled_back)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn l_icone_de_fenetre_est_un_png_valide() {
+        let icon = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("PNG valide");
+        assert_eq!((icon.width, icon.height), (256, 256));
+    }
 }

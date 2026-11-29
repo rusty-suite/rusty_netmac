@@ -8,6 +8,30 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.3.0] - 2026-11-29
+
+### Modifié
+- Kit rusty_kit v0.5.0 : vérification des mises à jour sans API GitHub, au plus une fois par 24 h, bouton « Vérifier maintenant » dans les Paramètres, message non bloquant si la limite est atteinte.
+- Le balayage affiche ses étapes (ARP, noms DNS, pings, suivi de route, noms annoncés) avec l'étape en cours ; le suivi de route est maintenant une étape à part.
+
+### Corrigé
+- Le statut final des chargements reste visible 1 s : « Analyse terminée » sur la barre de progression et point vert / rouge du logo après un export.
+
+### Ajouté
+- Placement manuel « Placer derrière… » (clic droit sur un appareil, ou Maj + déposer sur un autre cadre) : la correction est mémorisée par adresse MAC dans les réglages, rejouée à chaque balayage, annulable par appareil ou globalement (bouton « Réinitialiser les placements »).
+- Page « Infos réseau » : passerelle, serveurs DNS avec décision interne / externe (passerelle, cet ordinateur ou adresse privée = interne), table ARP avec noms (DNS inverse PTR, mDNS, NetBIOS), voisins IPv6 (NDP : `netsh` sous Windows, `ip -6 neigh` sous Linux). Repris dans le rapport Markdown et le JSON. Bail DHCP (serveur, bail obtenu / expire) lu via WMI sous Windows et nmcli sous Linux.
+- Liens typés : câble, Wi-Fi, CPL ou inconnu, avec couleur par nature (légende sur l'écran et dans les exports). Un lien déduit est en pointillés et son info-bulle donne la nature, le niveau de confiance et l'indice utilisé.
+- Déduction de topologie légère et sûre (réglage « Déduire la topologie », actif par défaut, ICMP seulement) : adaptateurs CPL d'après le fabricant, adresse MAC aléatoire (Wi-Fi), latence et gigue de cinq échos (Wi-Fi, câble, saut CPL ou répéteur), appareils au profil de latence d'un CPL ou répéteur rattachés à lui, même MAC pour plusieurs IP (répéteur ou mandataire ARP), suivi de route court vers une adresse publique pour repérer un double NAT (routeur en amont affiché). Non fait : écoute de trames (LLDP, CDP, HomePlug AV), qui exige Npcap ou les droits root.
+- Icônes par type d'appareil (routeur, switch, CPL, ordinateur, téléphone, imprimante, NAS, caméra, TV, objet connecté, répéteur…) sur le schéma et dans les exports PNG, PDF et SVG (police Phosphor intégrée).
+- Nouveaux types déduits du fabricant (registre OUI) : switch, adaptateur CPL ; type « répéteur Wi-Fi » prêt pour la déduction de topologie.
+- Réglage « Détecter le système d'exploitation » (désactivé par défaut) : un ping par appareil (TTL), noms mDNS et NetBIOS ; colonne « Système » dans la liste. Rien d'intrusif, pas de balayage agressif.
+- Schéma interactif : il occupe toute la place disponible et s'ajuste au redimensionnement ou au plein écran ; glisser le fond pour déplacer la vue, molette pour zoomer, glisser un cadre pour le déplacer (boutons « Ajuster à la fenêtre » et « Réinitialiser les positions »).
+- Quatre modes d'affichage au choix, mémorisés : arbre, regroupements (par sous-réseau, fabricant ou type d'appareil), radial, grille. Les exports PNG, PDF, SVG et Markdown suivent le mode choisi et les cadres déplacés.
+- Choix du réseau à analyser (page Carte) : connexion principale automatique, carte réseau au choix (nom, adresse/préfixe, type câble / Wi-Fi / virtuelle) ou plage saisie (CIDR ou début-fin, avec validation ; avertissement au-delà d'un /22, refus au-delà d'un /20). Le balayage n'utilise que la cible choisie ; le choix est enregistré dans les réglages.
+
+### Corrigé
+- Logo : le README affiche maintenant l'icône de l'application ; l'icône de fenêtre illisible est journalisée au lieu d'être silencieusement vide (test ajouté). Icône exe et PNG vérifiés conformes à la charte.
+
 ## [0.2.0] - 2026-11-29
 
 ### Ajouté
