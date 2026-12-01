@@ -166,8 +166,7 @@ cable = "cavo"
 wifi = "Wi-Fi"
 powerline = "powerline"
 unknown = "sconosciuto"
-tip = "Collegamento: {kind} ({confidence})
-Indizio: {clue}"
+tip = "Collegamento: {kind} ({confidence})\nIndizio: {clue}"
 latency = "Latenza {mean} ms, jitter {jitter} ms"
 behind = "Probabilmente dietro {ip}"
 
