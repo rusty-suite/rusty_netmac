@@ -12,7 +12,7 @@ use rusty_ui::{self as ui_kit, Tone};
 
 /// Messages communs : balayage en cours, erreur, rien encore. Renvoie `true` si l'écran
 /// n'a rien d'autre à montrer.
-pub fn state_banners(app: &App, ui: &mut egui::Ui) -> bool {
+pub fn state_banners(app: &mut App, ui: &mut egui::Ui) -> bool {
     if let Some(p) = &app.progress {
         let stages = scan::stages(app.settings.os_detect, app.settings.deduce_topology, app.settings.capture);
         let rank = p.rank();
@@ -46,7 +46,17 @@ pub fn state_banners(app: &App, ui: &mut egui::Ui) -> bool {
             .collect();
         ui_kit::progress_bar(ui, "scan_progress", fraction, &label, &format!("{:.0} %", fraction * 100.0), &steps);
     } else if app.scanning() {
-        ui_kit::banner(ui, Tone::Info, &app.lang.t("scan.starting"), None);
+        // Avancement encore inconnu : grand logo animé (animation G) sur l'écran vide,
+        // puis la barre d'attente du kit (charte 04, BusyBar). Le pourcentage prend le
+        // relais dès qu'il est connu.
+        let label = app.lang.t("scan.starting");
+        ui.vertical_centered(|ui| {
+            ui.add_space(24.0);
+            ui_kit::rusty_logo::ui::logo(ui, &mut app.logo, 96.0);
+            ui.add_space(8.0);
+            ui.label(ui_kit::Text::Label.rich(label));
+        });
+        ui_kit::busy_bar(ui);
     }
     if let Some(key) = app.error {
         // Le conseil « branchez-vous » ne vaut que pour l'absence de réseau, pas pour une saisie invalide.
