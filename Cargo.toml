@@ -1,6 +1,6 @@
 [package]
 name = "rusty_netmac"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty NetMac : carte du réseau local par adresses MAC, fabricants, types d'appareils, export"
@@ -39,6 +39,10 @@ svg2pdf = "0.12"
 winresource = "0.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 ico = "0.3"
+
+[dev-dependencies]
+# Vérifie que chaque fichier de langue se lit (un fichier illisible était ignoré en silence).
+toml = "0.8"
 
 [profile.release]
 opt-level = 3

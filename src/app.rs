@@ -214,6 +214,9 @@ impl App {
         self.scan_rx = Some(rx);
         self.error = None;
         self.progress = None;
+        // Animation G (charte 04 : scan réseau, l'œil suit le point) : le logo jouait encore
+        // l'animation d'ouverture (B), lancée au démarrage, et seul le point changeait.
+        self.logo.set_anim(LogoAnim::Scan, now);
         self.logo.start(now);
     }
 

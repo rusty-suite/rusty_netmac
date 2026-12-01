@@ -27,6 +27,19 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
+    /// Chaque fichier de langue est du TOML valide. Un fichier illisible est ignoré en entier
+    /// au chargement : tous les textes s'affichaient comme leurs clés (« toolbar.scan »…),
+    /// et la comparaison des clés ne le voyait pas (deux fichiers illisibles ont les mêmes
+    /// clés : aucune).
+    #[test]
+    fn every_language_file_is_valid_toml() {
+        for (stem, text) in PACKS {
+            if let Err(e) = toml::from_str::<toml::Table>(text) {
+                panic!("{stem} illisible : {e}");
+            }
+        }
+    }
+
     /// Toutes les langues ont exactement les clés de l'anglais.
     #[test]
     fn all_languages_have_the_same_keys() {
