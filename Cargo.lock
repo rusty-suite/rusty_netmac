@@ -3194,7 +3194,7 @@ dependencies = [
 
 [[package]]
 name = "rusty_netmac"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "chrono",
  "dns-lookup",

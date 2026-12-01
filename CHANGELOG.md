@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.4.4] - 2026-12-01
+
 ### Corrigé
 - Boutons et menus affichés sous forme de clés (« toolbar.scan », « nav.map »…) : un texte des fichiers de langue contenait un vrai retour à la ligne, ce qui rendait tout le fichier illisible. Les 7 langues sont réparées et un test vérifie désormais que chaque fichier se lit.
 - Analyse du réseau : le logo joue l'animation de scan de la charte (l'œil suit le point et cligne, point jaune) au lieu de l'animation d'ouverture ; tant que l'avancement est inconnu, grand logo animé et barre d'attente au lieu d'un simple message.
