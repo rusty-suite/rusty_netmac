@@ -4,18 +4,24 @@
 //! - voisins LLDP / CDP : lien « certain » (le protocole ne traverse pas un pont : l'émetteur
 //!   est directement raccordé à cette carte) et type annoncé (commutateur, borne, téléphone) ;
 //! - trames de gestion CPL : adaptateurs CPL de type « certain » ;
-//! - DHCP, mDNS, SSDP : noms, modèles et classes de fabricant, qui précisent le type.
+//! - DHCP, mDNS, SSDP : noms, modèles et classes de fabricant, qui précisent le type ;
+//! - BPDU STP / RSTP / PVST+ : un commutateur qui fait du STP est raccordé à cette carte
+//!   (même sans adresse IP) ; plusieurs ponts différents vus d'ici trahissent un commutateur
+//!   non administrable ou un concentrateur entre eux et cet ordinateur ;
+//! - MNDP (MikroTik), EDP (Extreme) : identité et rôle de l'équipement ;
+//! - ARP : couples IP ↔ MAC annoncés, pour repérer conflits d'adresses et adresses virtuelles.
 //!
 //! Rien n'est émis, aucune trame n'est conservée : seules les métadonnées lues restent en
 //! mémoire le temps du balayage. La fusion (`Capture::apply`) est pure et testée ; la capture
 //! elle-même (`listen`) passe par `pcap`, chargée à l'exécution.
 
 use crate::device::{Device, Kind};
-use crate::frames::{self, Caps, Info, Observation};
+use crate::frames::{self, BridgeId, Caps, Info, Observation, Stp};
 use crate::links;
 use crate::mac::Mac;
 use crate::pcap::{self, Pcap, Read, Unavailable};
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 /// Durée d'écoute par défaut (s) et bornes du réglage.
@@ -28,7 +34,17 @@ pub const NPCAP_URL: &str = "https://npcap.com";
 /// Filtre BPF : uniquement les protocoles lus (compilé par la bibliothèque, pas par nous).
 /// CDP : adresse multicast Cisco, le SNAP est vérifié à la lecture.
 pub const FILTER: &str = "ether proto 0x88cc or ether proto 0x88e1 or ether proto 0x8912 \
-    or ether dst 01:00:0c:cc:cc:cc or udp port 5353 or udp port 67 or udp port 68 or udp port 1900";
+    or ether dst 01:00:0c:cc:cc:cc or udp port 5353 or udp port 67 or udp port 68 or udp port 1900 \
+    or ether dst 01:80:c2:00:00:00 or ether dst 01:00:0c:cc:cc:cd or ether dst 00:e0:2b:00:00:00 \
+    or udp port 5678 or arp";
+
+/// Adresses MAC retenues par adresse IP (ARP) : au-delà, l'adresse est de toute façon suspecte.
+const MAX_MACS_PER_IP: usize = 4;
+/// Adresses IP retenues en tout (ARP) : borne la mémoire sur un très grand réseau.
+const MAX_ARP_IPS: usize = 4096;
+/// Écart maximal entre l'adresse MAC d'un pont STP et celle d'un appareil pour les rapprocher :
+/// l'adresse d'un port est souvent l'adresse de base du commutateur plus son numéro.
+const BRIDGE_MAC_SPREAD: u64 = 64;
 
 /// Réglages d'une écoute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,11 +60,81 @@ impl Default for Options {
     }
 }
 
-/// Voisin annoncé par LLDP ou CDP.
+/// Voisin annoncé par un protocole de découverte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Protocol {
     Lldp,
     Cdp,
+    /// MikroTik : diffusion UDP, qui traverse les commutateurs (pas un voisin direct).
+    Mndp,
+    /// Extreme Networks.
+    Edp,
+}
+
+impl Protocol {
+    pub fn label(self) -> &'static str {
+        match self {
+            Protocol::Lldp => "LLDP",
+            Protocol::Cdp => "CDP",
+            Protocol::Mndp => "MNDP",
+            Protocol::Edp => "EDP",
+        }
+    }
+
+    /// Protocole limité au lien (adresse multicast non relayée par un commutateur qui le
+    /// respecte) : l'émetteur est raccordé directement à cette carte.
+    pub fn is_link_local(self) -> bool {
+        !matches!(self, Protocol::Mndp)
+    }
+}
+
+/// Commutateur vu par ses BPDU STP : `port_mac` est l'adresse du port qui les émet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct BridgeSeen {
+    pub port_mac: Mac,
+    pub stp: Stp,
+}
+
+impl BridgeSeen {
+    /// Ce commutateur est la racine de l'arbre STP.
+    pub fn is_root(&self) -> bool {
+        self.stp.root == self.stp.bridge || self.stp.root_cost == 0
+    }
+
+    /// Nombre de liaisons entre ce commutateur et la racine, estimé d'après le coût :
+    /// coût d'un lien selon la norme (802.1D-1998 : 4 à 1 Gbit/s, 19 à 100 Mbit/s ;
+    /// 802.1t : 20 000 à 1 Gbit/s, 200 000 à 100 Mbit/s). Estimation, jamais affirmée.
+    pub fn hops_to_root(&self) -> u32 {
+        let c = self.stp.root_cost;
+        if c == 0 {
+            return 0;
+        }
+        let per_hop = if c >= 2_000 { 20_000 } else if c >= 19 { 19 } else { 4 };
+        (c as f32 / per_hop as f32).round().max(1.0) as u32
+    }
+}
+
+/// Adresse MAC comme entier (rapprochement d'adresses proches d'un même fabricant).
+fn mac_value(m: &Mac) -> u64 {
+    m.0.iter().fold(0u64, |acc, b| (acc << 8) | *b as u64)
+}
+
+/// Même fabricant (3 premiers octets) et adresses voisines.
+pub fn macs_close(a: &Mac, b: &Mac) -> bool {
+    a.0[..3] == b.0[..3] && mac_value(a).abs_diff(mac_value(b)) <= BRIDGE_MAC_SPREAD
+}
+
+/// Capacités d'après le modèle MikroTik : CRS / CSS sont des commutateurs, cAP / wAP / hAP des
+/// bornes ; le reste (RB…) des routeurs.
+fn mikrotik_caps(board: Option<&str>) -> Caps {
+    let b = board.unwrap_or("").to_ascii_lowercase();
+    if b.starts_with("crs") || b.starts_with("css") {
+        Caps { switch: true, ..Caps::default() }
+    } else if ["cap", "wap", "hap", "audience", "chateau"].iter().any(|p| b.starts_with(p)) {
+        Caps { access_point: true, ..Caps::default() }
+    } else {
+        Caps { router: true, ..Caps::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -80,6 +166,10 @@ pub struct Capture {
     /// Adaptateurs CPL vus (adresses MAC), même hors de la table ARP.
     pub powerline: Vec<Mac>,
     pub announced: BTreeMap<Mac, Announced>,
+    /// Commutateurs vus par leurs BPDU, un par (pont, port).
+    pub bridges: Vec<BridgeSeen>,
+    /// Adresses MAC vues pour chaque adresse IP dans les trames ARP.
+    pub arp: BTreeMap<Ipv4Addr, Vec<Mac>>,
 }
 
 /// Résultat visible à l'écran : une écoute faite, ou la raison pour laquelle elle ne l'a pas été.
@@ -177,7 +267,61 @@ impl Capture {
                 let a = self.announced.entry(obs.src).or_default();
                 a.model = a.model.take().or(s.server);
             }
+            Info::Stp(stp) => {
+                let seen = BridgeSeen { port_mac: obs.src, stp };
+                match self.bridges.iter_mut().find(|b| b.stp.bridge == stp.bridge && b.stp.port == stp.port) {
+                    Some(b) => *b = seen,
+                    None => self.bridges.push(seen),
+                }
+            }
+            Info::Mndp(m) => {
+                let caps = mikrotik_caps(m.board.as_deref());
+                let platform = [m.platform, m.board, m.version].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                self.add_neighbor(Neighbor {
+                    mac: obs.src,
+                    protocol: Protocol::Mndp,
+                    chassis: None,
+                    name: m.identity,
+                    port: m.interface,
+                    platform: (!platform.is_empty()).then_some(platform),
+                    caps,
+                });
+            }
+            Info::Edp(e) => self.add_neighbor(Neighbor {
+                mac: obs.src,
+                protocol: Protocol::Edp,
+                chassis: None,
+                name: e.name,
+                port: None,
+                platform: Some("Extreme Networks".into()),
+                caps: Caps { switch: true, ..Caps::default() },
+            }),
+            Info::Arp(a) => {
+                if !self.arp.contains_key(&a.ip) && self.arp.len() >= MAX_ARP_IPS {
+                    return;
+                }
+                let macs = self.arp.entry(a.ip).or_default();
+                if !macs.contains(&a.mac) && macs.len() < MAX_MACS_PER_IP {
+                    macs.push(a.mac);
+                }
+            }
         }
+    }
+
+    /// Ponts STP distincts vus depuis cette carte. Un commutateur qui fait du STP ne relaie
+    /// pas les BPDU d'un autre : en voir plusieurs signifie qu'un équipement non administrable
+    /// (commutateur bas de gamme, concentrateur) les laisse passer jusqu'ici.
+    pub fn distinct_bridges(&self) -> Vec<BridgeId> {
+        let mut ids: Vec<BridgeId> = self.bridges.iter().map(|b| b.stp.bridge).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// Voisins directs distincts (LLDP, CDP, EDP) : plusieurs sur une même carte = même
+    /// raisonnement que pour STP.
+    pub fn direct_neighbors(&self) -> usize {
+        self.neighbors.iter().filter(|n| n.protocol.is_link_local()).count()
     }
 
     /// Un voisin par adresse MAC : l'annonce la plus récente remplace la précédente.
@@ -199,6 +343,16 @@ impl Capture {
                 if let (false, Some(kind)) = (role, n.caps.kind()) {
                     d.kind = kind;
                     d.certain = true; // l'appareil déclare lui-même ce qu'il est
+                }
+            }
+            // Pont STP : adresse exacte (certain) ou adresse voisine du même fabricant (probable).
+            let exact = self.bridges.iter().find(|b| b.stp.bridge.mac == d.mac || b.port_mac == d.mac);
+            let near = || self.bridges.iter().find(|b| macs_close(&b.stp.bridge.mac, &d.mac) || macs_close(&b.port_mac, &d.mac));
+            if let Some(b) = exact.or_else(near) {
+                d.extra.stp = Some(*b);
+                if !role {
+                    d.kind = Kind::Switch;
+                    d.certain = exact.is_some();
                 }
             }
             if !role && self.powerline.contains(&d.mac) {
@@ -288,7 +442,7 @@ mod tests {
         cap.add(obs(mac(2), lldp_switch()), Some(mac(9)));
         let mut v = vec![dev("192.168.1.1", mac(1), true, false), dev("192.168.1.2", mac(2), false, false), dev("192.168.1.9", mac(9), false, true)];
         cap.apply(&mut v);
-        links::recompute(&mut v, AdapterKind::Ethernet, true, &Default::default());
+        links::recompute(&mut v, AdapterKind::Ethernet, true, &Default::default(), Default::default());
         assert_eq!(v[1].kind, Kind::Switch);
         assert!(v[1].certain);
         assert_eq!(v[1].extra.neighbor.as_ref().and_then(|n| n.port.as_deref()), Some("Gi1/0/7"));
@@ -325,7 +479,7 @@ mod tests {
         assert_eq!(cap.powerline, vec![mac(5)]);
         let mut v = vec![dev("192.168.1.5", mac(5), false, false), dev("192.168.1.6", mac(6), false, true)];
         cap.apply(&mut v);
-        links::recompute(&mut v, AdapterKind::Ethernet, false, &Default::default());
+        links::recompute(&mut v, AdapterKind::Ethernet, false, &Default::default(), Default::default());
         assert_eq!(v[0].kind, Kind::Powerline);
         assert!(v[0].certain);
         assert_eq!(v[0].link_info, links::LinkInfo::new(LinkKind::Powerline, Confidence::Certain, Clue::HomePlug));
@@ -370,10 +524,81 @@ mod tests {
         let mut cap = Capture::default();
         cap.add(obs(mac(2), lldp_switch()), None);
         let mut v = vec![dev("192.168.1.2", mac(2), false, false)];
-        v[0].extra.latency = Some(crate::probe::Latency { mean_ms: 5.0, jitter_ms: 0.5, loss: 0.0 });
+        v[0].extra.latency = Some(crate::probe::Latency::steady(5.0, 0.5));
         cap.apply(&mut v);
-        links::recompute(&mut v, AdapterKind::Ethernet, true, &Default::default());
+        links::recompute(&mut v, AdapterKind::Ethernet, true, &Default::default(), Default::default());
         assert_eq!(v[0].link_info.clue, Clue::Lldp);
+    }
+
+    fn stp(bridge_last: u8, port: u16, cost: u32) -> Info {
+        let id = |last: u8, prio: u16| BridgeId { priority: prio, mac: Mac([0x00, 0x1B, 0x54, 0x00, 0x00, last]) };
+        Info::Stp(Stp { version: 2, root: id(1, 0x1000), root_cost: cost, bridge: id(bridge_last, 0x8000), port, pvst: false })
+    }
+
+    #[test]
+    fn pont_stp_devient_un_commutateur_et_plusieurs_ponts_se_remarquent() {
+        let mut cap = Capture::default();
+        // Le port 3 du pont ...10 émet depuis ...13 ; même pont, même port : une seule entrée.
+        cap.add(obs(Mac([0x00, 0x1B, 0x54, 0x00, 0x00, 0x13]), stp(0x10, 0x8003, 40_000)), None);
+        cap.add(obs(Mac([0x00, 0x1B, 0x54, 0x00, 0x00, 0x13]), stp(0x10, 0x8003, 40_000)), None);
+        assert_eq!(cap.bridges.len(), 1);
+        assert_eq!(cap.distinct_bridges().len(), 1);
+        let b = cap.bridges[0];
+        assert!(!b.is_root());
+        assert_eq!(b.hops_to_root(), 2);
+        // Adresse de gestion = adresse de base du commutateur, voisine du port : rapprochée.
+        let mut v = vec![dev("192.168.1.10", Mac([0x00, 0x1B, 0x54, 0x00, 0x00, 0x10]), false, false), dev("192.168.1.11", mac(0x11), false, false)];
+        cap.apply(&mut v);
+        assert_eq!(v[0].kind, Kind::Switch);
+        assert!(v[0].certain); // adresse du pont lui-même
+        assert!(v[1].extra.stp.is_none());
+        // Un second pont vu d'ici : un équipement non administrable les relaie.
+        cap.add(obs(Mac([0x00, 0x1B, 0x54, 0x00, 0x00, 0x22]), stp(0x20, 0x8001, 20_000)), None);
+        assert_eq!(cap.distinct_bridges().len(), 2);
+    }
+
+    #[test]
+    fn pont_proche_mais_pas_identique_reste_probable() {
+        let mut cap = Capture::default();
+        cap.add(obs(Mac([0x00, 0x1B, 0x54, 0x00, 0x00, 0x30]), stp(0x30, 0x8001, 0)), None);
+        assert!(cap.bridges[0].is_root());
+        let mut v = vec![dev("192.168.1.5", Mac([0x00, 0x1B, 0x54, 0x00, 0x00, 0x2A]), false, false)];
+        cap.apply(&mut v);
+        assert_eq!(v[0].kind, Kind::Switch);
+        assert!(!v[0].certain);
+        assert!(macs_close(&Mac([0, 1, 2, 0, 0, 0x10]), &Mac([0, 1, 2, 0, 0, 0x40])));
+        assert!(!macs_close(&Mac([0, 1, 2, 0, 0, 0x10]), &Mac([0, 1, 3, 0, 0, 0x10])));
+    }
+
+    #[test]
+    fn mndp_et_edp_donnent_le_type_sans_lien_direct_pour_mndp() {
+        use crate::frames::{Edp, Mndp};
+        let mut cap = Capture::default();
+        cap.add(obs(mac(2), Info::Mndp(Mndp { identity: Some("sw-cave".into()), board: Some("CRS326-24G".into()), platform: Some("MikroTik".into()), ..Default::default() })), None);
+        cap.add(obs(mac(3), Info::Edp(Edp { name: Some("X460".into()) })), None);
+        cap.add(obs(mac(4), Info::Mndp(Mndp { identity: Some("hap".into()), board: Some("hAP ax3".into()), ..Default::default() })), None);
+        let mut v = vec![dev("192.168.1.2", mac(2), false, false), dev("192.168.1.3", mac(3), false, false), dev("192.168.1.4", mac(4), false, false)];
+        cap.apply(&mut v);
+        links::recompute(&mut v, AdapterKind::Ethernet, false, &Default::default(), Default::default());
+        assert_eq!(v[0].kind, Kind::Switch);
+        assert_eq!(v[0].extra.neighbor.as_ref().and_then(|n| n.platform.as_deref()), Some("MikroTik CRS326-24G"));
+        // MNDP traverse les commutateurs : pas de lien direct affirmé.
+        assert_ne!(v[0].link_info.confidence, Confidence::Certain);
+        assert_eq!(v[1].kind, Kind::Switch);
+        assert_eq!(v[1].link_info.clue, Clue::Edp);
+        assert_eq!(v[2].kind, Kind::NetworkGear);
+        assert_eq!(cap.direct_neighbors(), 1);
+    }
+
+    #[test]
+    fn arp_retient_les_adresses_par_ip_avec_bornes() {
+        use crate::frames::Arp;
+        let mut cap = Capture::default();
+        let ip: Ipv4Addr = "192.168.1.50".parse().unwrap();
+        for last in [1, 2, 2, 3, 4, 5, 6] {
+            cap.add(obs(mac(last), Info::Arp(Arp { ip, mac: mac(last), reply: true })), None);
+        }
+        assert_eq!(cap.arp[&ip], vec![mac(1), mac(2), mac(3), mac(4)]);
     }
 
     #[test]
@@ -385,7 +610,7 @@ mod tests {
 
     #[test]
     fn filtre_couvre_tous_les_protocoles() {
-        for part in ["0x88cc", "0x88e1", "0x8912", "01:00:0c:cc:cc:cc", "5353", "udp port 67", "udp port 68", "1900"] {
+        for part in ["0x88cc", "0x88e1", "0x8912", "01:00:0c:cc:cc:cc", "5353", "udp port 67", "udp port 68", "1900", "01:80:c2:00:00:00", "01:00:0c:cc:cc:cd", "00:e0:2b:00:00:00", "5678", "arp"] {
             assert!(FILTER.contains(part), "{part}");
         }
     }

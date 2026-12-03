@@ -8,6 +8,17 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Écoute passive : **STP / RSTP / MSTP / PVST+** (commutateurs repérés même sans adresse IP, distance estimée jusqu'à la racine), **MNDP** (MikroTik), **EDP** (Extreme Networks) et **ARP** (couples IP ↔ MAC annoncés).
+- **Lecture SNMP v2c des commutateurs administrables** (facultative, désactivée par défaut, communauté réglable) : nom, description et table d'adresses MAC ; chaque appareil est placé derrière le commutateur et le port où il est appris.
+- Schéma : en-têtes « probables » pour ce que le réseau ne montre pas : **switch non administrable** derrière un port partagé par plusieurs appareils, appareils **derrière un même CPL** ou un même équipement (même latence supplémentaire), même sans adresse IP pour ce boîtier.
+- Infos réseau et export Markdown : **analyse croisée** (commutateurs et sources, ponts STP, plusieurs ponts ou voisins directs qui trahissent un switch non administrable, conflits d'adresse IP, adresses de redondance VRRP / HSRP / GLBP, une MAC pour plusieurs IP, un même nom sur plusieurs cartes, machines virtuelles).
+- Type « machine virtuelle » (VMware, Hyper-V, VirtualBox, QEMU / KVM, Xen, Parallels, Docker).
+
+### Modifié
+- Latence : quand cet ordinateur est en Wi-Fi, chaque mesure est jugée **relativement à la passerelle** (notre propre lien radio n'est plus attribué aux autres) ; le **réveil d'une carte Wi-Fi en économie d'énergie** (premier écho bien plus lent) est reconnu ; une borne peut servir de point de passage.
+- Le schéma place correctement un appareil derrière un équipement lui-même placé derrière un autre (commutateurs en cascade).
+
 ## [0.4.4] - 2026-12-01
 
 ### Corrigé

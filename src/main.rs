@@ -9,6 +9,7 @@
 // =============================================================================
 
 mod app;
+mod correlate;
 mod device;
 mod icons;
 mod export;
@@ -25,6 +26,7 @@ mod privilege;
 mod probe;
 mod range;
 mod scan;
+mod snmp;
 mod target;
 mod topology;
 mod ui;

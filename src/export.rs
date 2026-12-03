@@ -192,6 +192,9 @@ pub struct MdLabels<'a> {
     pub note: &'a str,
     /// Sections « DNS » et « voisins IPv6 » du rapport.
     pub info: MdInfoLabels<'a>,
+    /// Analyse croisée (commutateurs, conflits…) : titre et constats déjà traduits.
+    pub analysis_title: &'a str,
+    pub analysis: &'a [String],
 }
 
 /// Libellés des sections d'informations réseau du rapport Markdown.
@@ -250,6 +253,13 @@ pub fn markdown(result: &ScanResult, layout: &Layout, l: &MdLabels) -> String {
         }
         md.push('\n');
     }
+    if !l.analysis.is_empty() {
+        md.push_str(&format!("## {}\n\n", l.analysis_title));
+        for line in l.analysis {
+            md.push_str(&format!("- {}\n", line.replace('|', "/")));
+        }
+        md.push('\n');
+    }
     md.push_str(&format!("> {}\n", l.note));
     md
 }
@@ -283,9 +293,9 @@ mod tests {
         };
         let devices = vec![mk("192.168.1.1", "00:11:22:33:44:01", true, false), mk("192.168.1.30", "DA:11:22:33:44:03", false, false)];
         let net = crate::scan::LocalNet::example();
-        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
+        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}"), unmanaged: "U", powerline_group: "P", extra_hop_group: "E", port: &|_, p| p.to_string() };
         let lay = layout(&devices, &labels, LayoutKind::Tree, ClusterBy::Subnet, None).normalized();
-        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, upstream: None, neighbors6: vec![], dns: vec![], dhcp: None, deduced: true, capture: None, when: "2026-11-28 12:00".into() }, lay)
+        (ScanResult { net, scope: "192.168.1.20/24".into(), devices, upstream: None, neighbors6: vec![], dns: vec![], dhcp: None, deduced: true, capture: None, switches: vec![], when: "2026-11-28 12:00".into() }, lay)
     }
 
     #[test]
@@ -301,7 +311,7 @@ mod tests {
     #[test]
     fn every_layout_mode_exports() {
         let (r, _) = sample();
-        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") };
+        let labels = Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}"), unmanaged: "U", powerline_group: "P", extra_hop_group: "E", port: &|_, p| p.to_string() };
         for kind in LayoutKind::ALL {
             let mut off = crate::topology::Offsets::new();
             let base = layout(&r.devices, &labels, kind, ClusterBy::Vendor, None);
@@ -345,11 +355,14 @@ mod tests {
                 col_state: "État",
                 dns_where: &|k| format!("{k:?}"),
             },
+            analysis_title: "Analyse",
+            analysis: &["Conflit 192.168.1.30".to_string()],
         };
         let mut r = r;
         r.dns.push(crate::netinfo::DnsServer { addr: "192.168.1.1".parse().unwrap(), kind: crate::netinfo::DnsKind::Gateway, name: Some("box|lan".into()) });
         r.neighbors6.push(crate::netinfo::Neighbor6 { ip: "fe80::1".parse().unwrap(), mac: crate::mac::Mac::parse("00:11:22:33:44:01").unwrap(), state: "Reachable".into() });
         let md = markdown(&r, &lay, &l);
+        assert!(md.contains("## Analyse\n\n- Conflit 192.168.1.30\n"));
         assert!(md.contains("| 192.168.1.1 (box/lan) | Gateway |"));
         assert!(md.contains("| fe80::1 | 00:11:22:33:44:01 | Reachable |"));
         assert!(md.contains("| 192.168.1.1 | 00:11:22:33:44:01 |"));

@@ -31,6 +31,18 @@ pub struct Latency {
     pub jitter_ms: f32,
     /// Part des échos sans réponse, 0 à 1.
     pub loss: f32,
+    /// Durée de la première réponse : une carte Wi-Fi en économie d'énergie se réveille au
+    /// premier écho, beaucoup plus lent que les suivants.
+    pub first_ms: f32,
+    /// Plus courte réponse (le trajet sans attente).
+    pub min_ms: f32,
+}
+
+impl Latency {
+    /// Mesure régulière (sans pic au premier écho), pour les tests et les calculs relatifs.
+    pub fn steady(mean_ms: f32, jitter_ms: f32) -> Self {
+        Self { mean_ms, jitter_ms, loss: 0.0, first_ms: mean_ms, min_ms: mean_ms }
+    }
 }
 
 impl PingResult {
@@ -46,7 +58,8 @@ impl PingResult {
         } else {
             0.0
         };
-        Some(Latency { mean_ms: mean, jitter_ms: jitter, loss: 1.0 - n / self.sent.max(1) as f32 })
+        let min = self.rtts_ms.iter().copied().fold(f32::MAX, f32::min);
+        Some(Latency { mean_ms: mean, jitter_ms: jitter, loss: 1.0 - n / self.sent.max(1) as f32, first_ms: self.rtts_ms[0], min_ms: min })
     }
 }
 
