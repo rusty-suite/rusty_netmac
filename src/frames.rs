@@ -5,7 +5,9 @@
 //! est tolérant : une trame tronquée ou mal formée donne `None`, jamais une panique.
 //!
 //! Protocoles lus : LLDP (0x88CC), CDP (SNAP Cisco), HomePlug AV (0x88E1) et MediaXtream
-//! (0x8912) pour lister les adaptateurs CPL, DHCP (options 12 et 60), mDNS, SSDP.
+//! (0x8912) pour lister les adaptateurs CPL, DHCP (options 12 et 60), mDNS, SSDP ;
+//! découverte de commutateurs : STP / RSTP / MSTP (BPDU 802.1D et PVST+ Cisco), MNDP
+//! (MikroTik), EDP (Extreme Networks) ; ARP (correspondances IP ↔ MAC, conflits).
 
 use crate::mac::Mac;
 use std::net::Ipv4Addr;
@@ -14,9 +16,18 @@ pub const ETHERTYPE_LLDP: u16 = 0x88CC;
 pub const ETHERTYPE_HOMEPLUG: u16 = 0x88E1;
 pub const ETHERTYPE_MEDIAXTREAM: u16 = 0x8912;
 const ETHERTYPE_IPV4: u16 = 0x0800;
+pub const ETHERTYPE_ARP: u16 = 0x0806;
 const ETHERTYPE_VLAN: u16 = 0x8100;
 /// Adresse de destination de CDP (et d'autres protocoles Cisco : le SNAP les distingue).
 pub const CDP_MULTICAST: [u8; 6] = [0x01, 0x00, 0x0C, 0xCC, 0xCC, 0xCC];
+/// BPDU STP / RSTP / MSTP (pont 802.1D) : ne traversent pas un commutateur qui fait du STP.
+pub const STP_MULTICAST: [u8; 6] = [0x01, 0x80, 0xC2, 0x00, 0x00, 0x00];
+/// BPDU PVST+ de Cisco (un arbre par VLAN), encapsulés en SNAP.
+pub const PVST_MULTICAST: [u8; 6] = [0x01, 0x00, 0x0C, 0xCC, 0xCC, 0xCD];
+/// EDP (Extreme Discovery Protocol), encapsulé en SNAP.
+pub const EDP_MULTICAST: [u8; 6] = [0x00, 0xE0, 0x2B, 0x00, 0x00, 0x00];
+/// MNDP (MikroTik Neighbor Discovery) : diffusion UDP, port source et destination 5678.
+pub const MNDP_PORT: u16 = 5678;
 const MDNS_PORT: u16 = 5353;
 const SSDP_PORT: u16 = 1900;
 const DHCP_PORTS: [u16; 2] = [67, 68];
@@ -72,10 +83,64 @@ pub struct Ssdp {
     pub server: Option<String>,
 }
 
+/// Identifiant de pont STP : priorité (avec l'identifiant de VLAN étendu) et adresse MAC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+pub struct BridgeId {
+    pub priority: u16,
+    pub mac: Mac,
+}
+
+/// BPDU de configuration (STP) ou RST/MST (RSTP, MSTP).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Stp {
+    /// 0 : STP, 2 : RSTP, 3 : MSTP.
+    pub version: u8,
+    /// Pont racine de l'arbre.
+    pub root: BridgeId,
+    /// Coût du chemin de l'émetteur vers la racine (0 : l'émetteur est la racine).
+    pub root_cost: u32,
+    /// Pont émetteur.
+    pub bridge: BridgeId,
+    /// Port de l'émetteur (priorité sur 4 bits, numéro sur 12 bits).
+    pub port: u16,
+    /// BPDU PVST+ (Cisco) plutôt que 802.1D.
+    pub pvst: bool,
+}
+
+/// Annonce MNDP d'un équipement MikroTik.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Mndp {
+    pub identity: Option<String>,
+    pub platform: Option<String>,
+    pub board: Option<String>,
+    pub version: Option<String>,
+    /// Interface de l'équipement qui a émis l'annonce.
+    pub interface: Option<String>,
+}
+
+/// Annonce EDP d'un commutateur Extreme Networks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Edp {
+    pub name: Option<String>,
+}
+
+/// Correspondance IPv4 ↔ MAC annoncée par l'émetteur d'une trame ARP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Arp {
+    pub ip: Ipv4Addr,
+    pub mac: Mac,
+    /// Réponse (2) plutôt que requête (1) ; une requête annonce aussi l'émetteur.
+    pub reply: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Info {
     Lldp(Lldp),
     Cdp(Cdp),
+    Stp(Stp),
+    Mndp(Mndp),
+    Edp(Edp),
+    Arp(Arp),
     /// Trame de gestion d'un adaptateur CPL (réponse ou indication, pas une requête de PC).
     Powerline,
     Dhcp(Dhcp),
@@ -107,8 +172,15 @@ pub fn parse(frame: &[u8]) -> Option<Observation> {
         ETHERTYPE_LLDP => obs(None, Info::Lldp(parse_lldp(body)?)),
         ETHERTYPE_HOMEPLUG | ETHERTYPE_MEDIAXTREAM => parse_powerline(ethertype, body).then_some(Observation { src, ip: None, info: Info::Powerline }),
         ETHERTYPE_IPV4 => parse_ipv4(src, body),
-        // Longueur 802.3 (CDP) : le type vient du SNAP.
+        ETHERTYPE_ARP => {
+            let a = parse_arp(body)?;
+            obs(Some(a.ip), Info::Arp(a))
+        }
+        // Longueur 802.3 (CDP, STP, PVST+, EDP) : le protocole vient du LLC / SNAP.
         len if len <= 1500 && dst == CDP_MULTICAST => obs(None, Info::Cdp(parse_cdp(body)?)),
+        len if len <= 1500 && dst == STP_MULTICAST => obs(None, Info::Stp(parse_stp_llc(body)?)),
+        len if len <= 1500 && dst == PVST_MULTICAST => obs(None, Info::Stp(parse_pvst(body)?)),
+        len if len <= 1500 && dst == EDP_MULTICAST => obs(None, Info::Edp(parse_edp(body)?)),
         _ => None,
     }
 }
@@ -218,6 +290,112 @@ fn parse_cdp(b: &[u8]) -> Option<Cdp> {
     out.device_id.is_some().then_some(out)
 }
 
+// --- STP / RSTP / MSTP / PVST+ -------------------------------------------------------------
+
+fn bridge_id(b: &[u8]) -> Option<BridgeId> {
+    Some(BridgeId { priority: u16::from_be_bytes([*b.first()?, *b.get(1)?]), mac: Mac(b.get(2..8)?.try_into().ok()?) })
+}
+
+/// BPDU : identifiant de protocole 0, version, type (0 configuration, 2 RST/MST ; les
+/// notifications de changement, sans identifiants, sont ignorées), drapeaux, racine,
+/// coût, pont émetteur, port.
+fn parse_bpdu(b: &[u8], pvst: bool) -> Option<Stp> {
+    if b.get(0..2)? != [0, 0] || !matches!(*b.get(3)?, 0x00 | 0x02) {
+        return None;
+    }
+    Some(Stp {
+        version: *b.get(2)?,
+        root: bridge_id(b.get(5..13)?)?,
+        root_cost: u32::from_be_bytes(b.get(13..17)?.try_into().ok()?),
+        bridge: bridge_id(b.get(17..25)?)?,
+        port: u16::from_be_bytes([*b.get(25)?, *b.get(26)?]),
+        pvst,
+    })
+}
+
+/// 802.1D : LLC 42 42 03 puis le BPDU.
+fn parse_stp_llc(b: &[u8]) -> Option<Stp> {
+    if b.get(0..3)? != [0x42, 0x42, 0x03] {
+        return None;
+    }
+    parse_bpdu(b.get(3..)?, false)
+}
+
+/// PVST+ : SNAP Cisco (OUI 00 00 0C, PID 0x010B) puis le BPDU.
+fn parse_pvst(b: &[u8]) -> Option<Stp> {
+    if b.get(0..8)? != [0xAA, 0xAA, 0x03, 0x00, 0x00, 0x0C, 0x01, 0x0B] {
+        return None;
+    }
+    parse_bpdu(b.get(8..)?, true)
+}
+
+// --- EDP -----------------------------------------------------------------------------------
+
+/// SNAP Extreme (OUI 00 E0 2B, PID 0x00BB), en-tête EDP de 16 octets, puis des TLV :
+/// marqueur 0x99, type, longueur (en-tête compris). Le type 2 porte le nom affiché.
+fn parse_edp(b: &[u8]) -> Option<Edp> {
+    if b.get(0..8)? != [0xAA, 0xAA, 0x03, 0x00, 0xE0, 0x2B, 0x00, 0xBB] {
+        return None;
+    }
+    let mut t = b.get(8 + 16..)?;
+    let mut out = Edp::default();
+    while t.len() >= 4 && t[0] == 0x99 {
+        let len = u16::from_be_bytes([t[2], t[3]]) as usize;
+        if len < 4 || len > t.len() {
+            break;
+        }
+        if t[1] == 2 {
+            // Le nom est complété par des zéros.
+            let v = &t[4..len];
+            out.name = text(&v[..v.iter().position(|c| *c == 0).unwrap_or(v.len())]);
+        }
+        t = &t[len..];
+    }
+    Some(out)
+}
+
+// --- MNDP ----------------------------------------------------------------------------------
+
+/// En-tête de 4 octets (version, TTL, séquence), puis des TLV : type (2), longueur (2).
+fn parse_mndp(b: &[u8]) -> Option<Mndp> {
+    let mut t = b.get(4..)?;
+    let mut out = Mndp::default();
+    let mut seen = false;
+    while t.len() >= 4 {
+        let kind = u16::from_be_bytes([t[0], t[1]]);
+        let len = u16::from_be_bytes([t[2], t[3]]) as usize;
+        let Some(value) = t.get(4..4 + len) else { break };
+        seen = true;
+        match kind {
+            5 => out.identity = text(value),
+            7 => out.version = text(value),
+            8 => out.platform = text(value),
+            12 => out.board = text(value),
+            16 => out.interface = text(value),
+            _ => {}
+        }
+        t = &t[4 + len..];
+    }
+    (seen && (out.identity.is_some() || out.platform.is_some() || out.board.is_some())).then_some(out)
+}
+
+// --- ARP -----------------------------------------------------------------------------------
+
+/// ARP Ethernet / IPv4 : l'émetteur annonce son couple (IP, MAC). Une sonde ARP (adresse
+/// d'émetteur 0.0.0.0, test de doublon) n'annonce rien.
+fn parse_arp(b: &[u8]) -> Option<Arp> {
+    if b.get(0..6)? != [0x00, 0x01, 0x08, 0x00, 6, 4] {
+        return None;
+    }
+    let op = u16::from_be_bytes([*b.get(6)?, *b.get(7)?]);
+    let mac = Mac(b.get(8..14)?.try_into().ok()?);
+    let ip = Ipv4Addr::new(*b.get(14)?, b[15], b[16], b[17]);
+    if !matches!(op, 1 | 2) || ip.is_unspecified() || mac.is_multicast() || mac.0 == [0; 6] {
+        return None;
+    }
+    Some(Arp { ip, mac, reply: op == 2 })
+}
+
 // --- CPL -----------------------------------------------------------------------------------
 
 /// HomePlug AV : version (1), type de message (2, petit-boutiste), puis FMI. Les deux bits de
@@ -259,6 +437,8 @@ fn parse_ipv4(src: Mac, b: &[u8]) -> Option<Observation> {
         Info::Mdns(parse_mdns(payload)?)
     } else if sport == SSDP_PORT || dport == SSDP_PORT {
         Info::Ssdp(parse_ssdp(payload)?)
+    } else if sport == MNDP_PORT && dport == MNDP_PORT {
+        Info::Mndp(parse_mndp(payload)?)
     } else {
         return None;
     };
@@ -580,5 +760,114 @@ mod tests {
         assert!(parse(&[]).is_none());
         assert!(parse(&[0; 13]).is_none());
         assert!(parse(&eth([0xFF; 6], 0x0806, &[0; 28])).is_none()); // ARP
+    }
+
+    fn llc_frame(dst: [u8; 6], llc: &[u8]) -> Vec<u8> {
+        let mut f = dst.to_vec();
+        f.extend(SRC);
+        f.extend((llc.len() as u16).to_be_bytes()); // longueur 802.3 à la place du type
+        f.extend(llc);
+        f
+    }
+
+    fn bpdu(version: u8, kind: u8, root: [u8; 8], cost: u32, bridge: [u8; 8], port: u16) -> Vec<u8> {
+        let mut b = vec![0, 0, version, kind, 0x3C];
+        b.extend(root);
+        b.extend(cost.to_be_bytes());
+        b.extend(bridge);
+        b.extend(port.to_be_bytes());
+        b.extend([0, 0, 0x14, 0, 0x02, 0, 0x0F, 0]); // âges et délais
+        b
+    }
+
+    const ROOT: [u8; 8] = [0x10, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x01];
+    const BRIDGE: [u8; 8] = [0x80, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x02];
+
+    #[test]
+    fn stp_rstp_et_pvst() {
+        let mut llc = vec![0x42, 0x42, 0x03];
+        llc.extend(bpdu(2, 0x02, ROOT, 20_000, BRIDGE, 0x8003));
+        let o = parse(&llc_frame(STP_MULTICAST, &llc)).unwrap();
+        let Info::Stp(s) = o.info else { panic!("STP attendu") };
+        assert_eq!((s.version, s.root_cost, s.port, s.pvst), (2, 20_000, 0x8003, false));
+        assert_eq!(s.root, BridgeId { priority: 0x1000, mac: Mac([0x00, 0x11, 0x22, 0x33, 0x44, 0x01]) });
+        assert_eq!(s.bridge.mac, Mac([0x00, 0x11, 0x22, 0x33, 0x44, 0x02]));
+
+        let mut snap = vec![0xAA, 0xAA, 0x03, 0x00, 0x00, 0x0C, 0x01, 0x0B];
+        snap.extend(bpdu(0, 0x00, ROOT, 19, BRIDGE, 0x8001));
+        let Info::Stp(p) = parse(&llc_frame(PVST_MULTICAST, &snap)).unwrap().info else { panic!("PVST+ attendu") };
+        assert!(p.pvst);
+        assert_eq!(p.root_cost, 19);
+    }
+
+    #[test]
+    fn stp_notification_ou_mauvais_llc_ignores() {
+        let mut tcn = vec![0x42, 0x42, 0x03, 0, 0, 0, 0x80];
+        tcn.extend([0; 4]);
+        assert!(parse(&llc_frame(STP_MULTICAST, &tcn)).is_none());
+        let mut other = vec![0xAA, 0xAA, 0x03];
+        other.extend(bpdu(2, 0x02, ROOT, 0, BRIDGE, 1));
+        assert!(parse(&llc_frame(STP_MULTICAST, &other)).is_none());
+        // Tronqué : pas de panique.
+        let mut llc = vec![0x42, 0x42, 0x03];
+        llc.extend(&bpdu(2, 0x02, ROOT, 0, BRIDGE, 1)[..12]);
+        assert!(parse(&llc_frame(STP_MULTICAST, &llc)).is_none());
+    }
+
+    #[test]
+    fn edp_nom_du_commutateur() {
+        let mut b = vec![0xAA, 0xAA, 0x03, 0x00, 0xE0, 0x2B, 0x00, 0xBB];
+        b.extend([1, 0, 0, 40, 0, 0, 0, 1, 0, 0, 0x00, 0x04, 0x96, 0x11, 0x22, 0x33]);
+        b.extend([0x99, 2, 0, 12]);
+        b.extend(b"X460\0\0\0\0");
+        b.extend([0x99, 0, 0, 4]);
+        let Info::Edp(e) = parse(&llc_frame(EDP_MULTICAST, &b)).unwrap().info else { panic!("EDP attendu") };
+        assert_eq!(e.name.as_deref(), Some("X460"));
+    }
+
+    #[test]
+    fn mndp_mikrotik() {
+        let mut p = vec![0, 0, 0, 1];
+        let mut add = |kind: u16, v: &[u8]| {
+            p.extend(kind.to_be_bytes());
+            p.extend((v.len() as u16).to_be_bytes());
+            p.extend(v);
+        };
+        add(1, &[0x4C, 0x5E, 0x0C, 0x11, 0x22, 0x33]);
+        add(5, b"CRS326-bureau");
+        add(7, b"7.16");
+        add(8, b"MikroTik");
+        add(12, b"CRS326-24G-2S+");
+        add(16, b"ether5");
+        let o = parse(&udp_frame(MNDP_PORT, MNDP_PORT, [192, 168, 88, 2], &p)).unwrap();
+        assert_eq!(o.ip, Some(Ipv4Addr::new(192, 168, 88, 2)));
+        let Info::Mndp(m) = o.info else { panic!("MNDP attendu") };
+        assert_eq!(m.identity.as_deref(), Some("CRS326-bureau"));
+        assert_eq!(m.board.as_deref(), Some("CRS326-24G-2S+"));
+        assert_eq!(m.interface.as_deref(), Some("ether5"));
+        // Paquet vide ou sans identité : ignoré.
+        assert!(parse(&udp_frame(MNDP_PORT, MNDP_PORT, [192, 168, 88, 2], &[0, 0, 0, 1])).is_none());
+    }
+
+    fn arp_frame(op: u16, mac: [u8; 6], ip: [u8; 4]) -> Vec<u8> {
+        let mut b = vec![0x00, 0x01, 0x08, 0x00, 6, 4];
+        b.extend(op.to_be_bytes());
+        b.extend(mac);
+        b.extend(ip);
+        b.extend([0; 6]);
+        b.extend([192, 168, 1, 1]);
+        eth([0xFF; 6], ETHERTYPE_ARP, &b)
+    }
+
+    #[test]
+    fn arp_emetteur_et_sondes() {
+        let o = parse(&arp_frame(2, [0x00, 0x11, 0x22, 0x33, 0x44, 0x55], [192, 168, 1, 20])).unwrap();
+        assert_eq!(o.ip, Some(Ipv4Addr::new(192, 168, 1, 20)));
+        let Info::Arp(a) = o.info else { panic!("ARP attendu") };
+        assert!(a.reply);
+        assert_eq!(a.mac, Mac([0x00, 0x11, 0x22, 0x33, 0x44, 0x55]));
+        // Sonde de doublon (émetteur 0.0.0.0) et opération inconnue : rien.
+        assert!(parse(&arp_frame(1, [0x00, 0x11, 0x22, 0x33, 0x44, 0x55], [0, 0, 0, 0])).is_none());
+        assert!(parse(&arp_frame(9, [0x00, 0x11, 0x22, 0x33, 0x44, 0x55], [192, 168, 1, 20])).is_none());
     }
 }

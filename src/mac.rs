@@ -76,7 +76,42 @@ fn oui_db() -> &'static HashMap<(u32, String), String> {
     })
 }
 
+/// Préfixes d'adresses de cartes virtuelles (machines virtuelles, conteneurs) : plusieurs
+/// adresses MAC peuvent alors appartenir à une seule machine physique.
+const VIRTUAL_PREFIXES: &[(&[u8], &str)] = &[
+    (&[0x00, 0x50, 0x56], "VMware"),
+    (&[0x00, 0x0C, 0x29], "VMware"),
+    (&[0x00, 0x05, 0x69], "VMware"),
+    (&[0x00, 0x1C, 0x14], "VMware"),
+    (&[0x00, 0x15, 0x5D], "Hyper-V"),
+    (&[0x08, 0x00, 0x27], "VirtualBox"),
+    (&[0x0A, 0x00, 0x27], "VirtualBox"),
+    (&[0x52, 0x54, 0x00], "QEMU / KVM"),
+    (&[0x00, 0x16, 0x3E], "Xen"),
+    (&[0x00, 0x1C, 0x42], "Parallels"),
+    (&[0x02, 0x42], "Docker"),
+];
+
+/// Adresses MAC virtuelles des protocoles de redondance de passerelle : une même adresse IP
+/// portée tour à tour par plusieurs routeurs (ce n'est pas un conflit).
+const REDUNDANCY_PREFIXES: &[(&[u8], &str)] = &[
+    (&[0x00, 0x00, 0x5E, 0x00, 0x01], "VRRP"),
+    (&[0x00, 0x00, 0x0C, 0x07, 0xAC], "HSRP"),
+    (&[0x00, 0x00, 0x0C, 0x9F], "HSRPv2"),
+    (&[0x00, 0x07, 0xB4, 0x00], "GLBP"),
+];
+
 impl Mac {
+    /// Plateforme de virtualisation d'après le préfixe (VMware, Hyper-V, QEMU…).
+    pub fn virtual_platform(&self) -> Option<&'static str> {
+        VIRTUAL_PREFIXES.iter().find(|(p, _)| self.0.starts_with(p)).map(|(_, n)| *n)
+    }
+
+    /// Protocole de redondance dont c'est l'adresse virtuelle (VRRP, HSRP, GLBP).
+    pub fn redundancy_protocol(&self) -> Option<&'static str> {
+        REDUNDANCY_PREFIXES.iter().find(|(p, _)| self.0.starts_with(p)).map(|(_, n)| *n)
+    }
+
     /// Clé de recherche : 12 chiffres hexadécimaux majuscules, sans séparateur.
     fn key(&self) -> String {
         self.0.iter().map(|b| format!("{b:02X}")).collect()
@@ -105,6 +140,16 @@ mod tests {
         let random = Mac::parse("DA:A1:19:00:00:01").unwrap();
         assert!(random.is_local());
         assert_eq!(random.vendor(), None);
+    }
+
+    #[test]
+    fn virtual_and_redundancy_addresses() {
+        assert_eq!(Mac::parse("00:15:5D:01:02:03").unwrap().virtual_platform(), Some("Hyper-V"));
+        assert_eq!(Mac::parse("52:54:00:AB:CD:EF").unwrap().virtual_platform(), Some("QEMU / KVM"));
+        assert_eq!(Mac::parse("00:11:22:33:44:55").unwrap().virtual_platform(), None);
+        assert_eq!(Mac::parse("00:00:5E:00:01:0A").unwrap().redundancy_protocol(), Some("VRRP"));
+        assert_eq!(Mac::parse("00:00:0C:07:AC:01").unwrap().redundancy_protocol(), Some("HSRP"));
+        assert_eq!(Mac::parse("00:00:5E:00:02:0A").unwrap().redundancy_protocol(), None);
     }
 
     #[test]

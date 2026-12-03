@@ -58,6 +58,17 @@ pub struct Settings {
     /// Corrections « placé derrière… » (MAC de l'appareil → MAC du parent), rejouées à chaque balayage.
     #[serde(default)]
     pub placements: crate::links::Placements,
+    /// Lecture SNMP des commutateurs (tables de transfert) : désactivée par défaut, car elle
+    /// envoie la communauté en clair à chaque appareil du réseau.
+    #[serde(default)]
+    pub snmp: bool,
+    /// Communauté SNMP v2c (lecture seule).
+    #[serde(default = "default_community")]
+    pub snmp_community: String,
+}
+
+fn default_community() -> String {
+    crate::snmp::DEFAULT_COMMUNITY.to_owned()
 }
 
 fn default_true() -> bool {
@@ -81,6 +92,8 @@ impl Default for Settings {
             capture_seconds: default_capture_seconds(),
             capture_promisc: false,
             placements: Default::default(),
+            snmp: false,
+            snmp_community: default_community(),
         }
     }
 }
@@ -209,7 +222,10 @@ impl App {
         };
         let (tx, rx) = mpsc::channel();
         let capture = self.settings.capture.then_some(passive::Options { seconds: self.settings.capture_seconds, promiscuous: self.settings.capture_promisc });
-        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology, placements: self.settings.placements.clone(), capture };
+        // Communauté laissée vide : la valeur par défaut plutôt qu'une chaîne vide.
+        let community = self.settings.snmp_community.trim();
+        let snmp = self.settings.snmp.then(|| if community.is_empty() { default_community() } else { community.to_owned() });
+        let options = job::Options { os_detect: self.settings.os_detect, deduce: self.settings.deduce_topology, placements: self.settings.placements.clone(), capture, snmp };
         std::thread::spawn(move || job::run(tx, resolved, options));
         self.scan_rx = Some(rx);
         self.error = None;
@@ -230,6 +246,12 @@ impl App {
         let devices = self.result.as_ref().map(|r| r.devices.as_slice()).unwrap_or(&[]);
         let lang = &self.lang;
         let kind = |k: crate::device::Kind| lang.t(k.key());
+        // Nom du port lu en SNMP (« Gi1/0/7 »), sinon son numéro.
+        let switches = self.result.as_ref().map(|r| r.switches.as_slice()).unwrap_or(&[]);
+        let port = |ip: std::net::Ipv4Addr, p: u16| {
+            let name = switches.iter().find(|t| t.ip == ip).map(|t| t.port_name(p)).unwrap_or_else(|| p.to_string());
+            lang.tf("map.port", &[("ip", &ip.to_string()), ("port", &name)])
+        };
         topology::layout(
             devices,
             &Labels {
@@ -240,6 +262,10 @@ impl App {
                 upstream: &lang.t("map.upstream"),
                 unknown_vendor: &lang.t("devices.no_vendor"),
                 kind: &kind,
+                unmanaged: &lang.t("map.unmanaged_switch"),
+                powerline_group: &lang.t("map.powerline_group"),
+                extra_hop_group: &lang.t("map.extra_hop_group"),
+                port: &port,
             },
             self.settings.layout,
             self.settings.cluster_by,
@@ -277,7 +303,9 @@ impl App {
     fn reapply_placements(&mut self) {
         self.save_settings();
         if let Some(r) = &mut self.result {
-            crate::links::recompute(&mut r.devices, r.net.kind, r.deduced, &self.settings.placements);
+            let powerline_seen = r.powerline_seen();
+            let hints = crate::links::Hints { powerline_seen, switches: &r.switches };
+            crate::links::recompute(&mut r.devices, r.net.kind, r.deduced, &self.settings.placements, hints);
         }
     }
 
@@ -450,6 +478,7 @@ impl App {
         let mut deduce = self.settings.deduce_topology;
         let mut check_now = false;
         let (mut capture, mut capture_secs, mut promisc) = (self.settings.capture, self.settings.capture_seconds, self.settings.capture_promisc);
+        let (mut snmp, mut community) = (self.settings.snmp, self.settings.snmp_community.clone());
         let mut relaunch = false;
         // Lecture de l'environnement seulement fenêtre ouverte (lancer `net session` coûte).
         if !show_settings {
@@ -507,6 +536,21 @@ impl App {
                 if capture {
                     capture_settings(ui, &lang, env, &mut capture_secs, &mut promisc, &mut relaunch);
                 }
+                ui_kit::row_separator(ui);
+                ui_kit::update_toggle_row(
+                    ui,
+                    &mut snmp,
+                    &lang.t("settings.snmp"),
+                    &lang.t("settings.snmp_help"),
+                    &lang.t("settings.on"),
+                    &lang.t("settings.off"),
+                );
+                if snmp {
+                    ui_kit::row_separator(ui);
+                    ui_kit::setting_row(ui, &lang.t("settings.snmp_community"), Some(&lang.t("settings.snmp_community_help")), |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut community).desired_width(160.0));
+                    });
+                }
             },
             |_| {},
         );
@@ -523,7 +567,11 @@ impl App {
             || capture != self.settings.capture
             || capture_secs != self.settings.capture_seconds
             || promisc != self.settings.capture_promisc
+            || snmp != self.settings.snmp
+            || community != self.settings.snmp_community
         {
+            self.settings.snmp = snmp;
+            self.settings.snmp_community = community.clone();
             self.settings.os_detect = os_detect;
             self.settings.deduce_topology = deduce;
             self.settings.capture = capture;

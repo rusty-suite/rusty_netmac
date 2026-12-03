@@ -28,6 +28,8 @@ pub enum Kind {
     Powerline,
     /// Répéteur Wi-Fi ou point d'accès relais (déduit, jamais lu par le fabricant).
     Repeater,
+    /// Machine virtuelle ou conteneur (adresse MAC d'une plateforme de virtualisation).
+    Virtual,
     Unknown,
 }
 
@@ -47,6 +49,7 @@ impl Kind {
             Kind::Switch => "kind.switch",
             Kind::Powerline => "kind.powerline",
             Kind::Repeater => "kind.repeater",
+            Kind::Virtual => "kind.virtual",
             Kind::Unknown => "kind.unknown",
         }
     }
@@ -125,6 +128,8 @@ pub struct Extras {
     pub model: Option<String>,
     /// Classe de fabricant DHCP (option 60).
     pub vendor_class: Option<String>,
+    /// Commutateur vu par ses BPDU STP (écoute passive).
+    pub stp: Option<crate::passive::BridgeSeen>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -199,6 +204,10 @@ pub fn classify(mac: &Mac, vendor: Option<&str>, ports: &BTreeSet<u16>, is_gatew
     }
     let v = vendor.unwrap_or("").to_ascii_lowercase();
     let p = |port| ports.contains(&port);
+    // Carte virtuelle : le fabricant est celui de la plateforme, pas de la machine.
+    if mac.virtual_platform().is_some() {
+        return (Kind::Virtual, false, Link::Undetermined);
+    }
     let kind = if p(9100) || p(631) || has(&v, Kind::Printer) {
         Kind::Printer
     } else if p(554) || has(&v, Kind::Camera) {

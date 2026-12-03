@@ -67,6 +67,9 @@ fn write_export(app: &mut App, kind: Kind) -> bool {
     let tip = |i: &crate::links::LinkInfo| app.link_tip(i);
     let svg = export::svg(&layout, &export::SvgText { title: &title, subtitle: &subtitle, link_label: &link_label, tip: &tip });
     let kind_label = |k: crate::device::Kind| lang.t(k.key());
+    let tf = |k: &str, v: &[(&str, &str)]| lang.tf(k, v);
+    let analysis = crate::correlate::findings(&result).describe(&tf);
+    let analysis_title = lang.t("info.analysis");
     let (ext, data): (&str, Result<Vec<u8>, String>) = match kind {
         Kind::Png => ("png", export::png(&svg)),
         Kind::Pdf => ("pdf", export::pdf(&svg)),
@@ -100,6 +103,8 @@ fn write_export(app: &mut App, kind: Kind) -> bool {
                 probable: &lang.t("export.probable"),
                 certain: &lang.t("export.certain"),
                 note: &lang.t("devices.limits"),
+                analysis_title: &analysis_title,
+                analysis: &analysis,
             };
             ("md", Ok(export::markdown(&result, &layout, &labels).into_bytes()))
         }
