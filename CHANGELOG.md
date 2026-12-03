@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.5.0] - 2026-12-04
+
 ### Ajouté
 - Écoute passive : **STP / RSTP / MSTP / PVST+** (commutateurs repérés même sans adresse IP, distance estimée jusqu'à la racine), **MNDP** (MikroTik), **EDP** (Extreme Networks) et **ARP** (couples IP ↔ MAC annoncés).
 - **Lecture SNMP v2c des commutateurs administrables** (facultative, désactivée par défaut, communauté réglable) : nom, description et table d'adresses MAC ; chaque appareil est placé derrière le commutateur et le port où il est appris.
