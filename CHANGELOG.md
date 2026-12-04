@@ -9,6 +9,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 ## [Non publié]
 
 ### Corrigé
+- Linux : le logo du programme s'affiche dans le dock et la barre des tâches (identifiant d'application = lanceur du paquet .deb).
 - Compilation Linux de la version optimisée : une fonction réservée aux tests produisait un avertissement « code mort » dont l'affichage faisait planter le compilateur (rustc 1.94.1).
 
 ## [0.5.0] - 2026-12-04
