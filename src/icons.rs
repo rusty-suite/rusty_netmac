@@ -34,6 +34,7 @@ pub fn for_kind(kind: Kind) -> &'static str {
         Kind::Switch => kit::ETHERNET,
         Kind::Powerline => ph::PLUG,
         Kind::Repeater => kit::ANTENNA,
+        Kind::Virtual => ph::CUBE,
         Kind::Unknown => ph::QUESTION,
     }
 }
@@ -46,7 +47,7 @@ mod tests {
     fn every_kind_has_a_distinct_nonempty_icon_except_shared_catalog_ones() {
         let all = [
             Kind::Router, Kind::ThisComputer, Kind::Computer, Kind::Phone, Kind::Printer, Kind::Nas, Kind::Camera, Kind::Media,
-            Kind::Iot, Kind::NetworkGear, Kind::Switch, Kind::Powerline, Kind::Repeater, Kind::Unknown,
+            Kind::Iot, Kind::NetworkGear, Kind::Switch, Kind::Powerline, Kind::Repeater, Kind::Virtual, Kind::Unknown,
         ];
         let icons: std::collections::BTreeSet<_> = all.iter().map(|k| for_kind(*k)).collect();
         assert!(all.iter().all(|k| !for_kind(*k).is_empty()));

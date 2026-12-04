@@ -3,7 +3,7 @@
 
 use crate::device::{classify, Device, Os};
 use crate::netinfo::{self, DnsServer, Neighbor6};
-use crate::{links, names, passive, probe};
+use crate::{links, names, passive, probe, snmp};
 use crate::scan::{self, LocalNet, Progress};
 use crate::target::Resolved;
 use std::collections::HashSet;
@@ -29,8 +29,17 @@ pub struct ScanResult {
     /// Écoute passive de trames : ce qu'elle a appris, ou pourquoi elle n'a pas eu lieu
     /// (absente si le réglage est désactivé).
     pub capture: Option<passive::Outcome>,
+    /// Commutateurs administrables lus en SNMP (vide si le réglage est désactivé).
+    pub switches: Vec<snmp::SwitchTable>,
     /// Date du balayage (affichée et reprise dans les exports).
     pub when: String,
+}
+
+impl ScanResult {
+    /// Trames CPL vues pendant l'écoute passive.
+    pub fn powerline_seen(&self) -> bool {
+        matches!(&self.capture, Some(passive::Outcome::Done(c)) if !c.powerline.is_empty())
+    }
 }
 
 pub enum Event {
@@ -49,6 +58,8 @@ pub struct Options {
     pub placements: links::Placements,
     /// Écoute passive de trames, lancée en parallèle du balayage : `None` = désactivée.
     pub capture: Option<passive::Options>,
+    /// Lecture SNMP des commutateurs avec cette communauté : `None` = désactivée.
+    pub snmp: Option<String>,
 }
 
 /// Échos par appareil pour mesurer latence et gigue.
@@ -121,6 +132,13 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
         let _ = tx.send(Event::Progress(Progress::Identifying));
         read_names(&mut devices, net.address);
     }
+    // Commutateurs administrables : nom, description et table de transfert (lecture seule).
+    let mut switches = vec![];
+    if let Some(community) = &options.snmp {
+        let _ = tx.send(Event::Progress(Progress::Querying));
+        let ips: Vec<Ipv4Addr> = devices.iter().map(|d| d.ip).filter(|ip| *ip != net.address).collect();
+        switches = snmp::query_all(&ips, community);
+    }
     // Écoute passive : fusion des annonces dans les appareils, avant la déduction des liens.
     let mut capture = None;
     if let Some(handle) = listener {
@@ -133,13 +151,14 @@ pub fn run(tx: Sender<Event>, target: Resolved, options: Options) {
     }
     // Déduction complète, ou lien de base seul (rôles, type, MAC) si elle est désactivée ;
     // les placements manuels de l'utilisateur passent par-dessus.
-    links::recompute(&mut devices, net.kind, options.deduce, &options.placements);
+    let powerline_seen = matches!(&capture, Some(passive::Outcome::Done(c)) if !c.powerline.is_empty());
+    links::recompute(&mut devices, net.kind, options.deduce, &options.placements, links::Hints { powerline_seen, switches: &switches });
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     let neighbors6 = netinfo::neighbors6();
     let dns = dns_servers(&net);
     let dhcp = netinfo::dhcp_lease(net.address, &net.id);
     let _ = tx.send(Event::Progress(Progress::Finished));
-    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, deduced: options.deduce, capture, when })));
+    let _ = tx.send(Event::Done(Ok(ScanResult { net, scope, devices, upstream, neighbors6, dns, dhcp, deduced: options.deduce, capture, switches, when })));
 }
 
 /// Quelques échos par appareil (TTL pour le système, latence et gigue pour la topologie).

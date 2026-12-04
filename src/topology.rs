@@ -11,7 +11,7 @@
 //! Tout le calcul est pur (aucun accès à l'écran) pour rester testable.
 
 use crate::device::{Device, Kind, Link};
-use crate::links::{Clue, Confidence, LinkInfo, LinkKind};
+use crate::links::{Clue, Confidence, GroupHint, LinkInfo, LinkKind};
 use std::net::Ipv4Addr;
 use std::collections::HashMap;
 
@@ -184,6 +184,35 @@ pub struct Labels<'a> {
     pub upstream: &'a str,
     pub unknown_vendor: &'a str,
     pub kind: &'a dyn Fn(Kind) -> String,
+    /// En-tête d'un port de commutateur partagé (« Switch non administrable probable »).
+    pub unmanaged: &'a str,
+    /// En-tête d'un groupe derrière un CPL sans adresse IP.
+    pub powerline_group: &'a str,
+    /// En-tête d'un groupe derrière un même équipement (latence).
+    pub extra_hop_group: &'a str,
+    /// Libellé d'un port : (adresse du commutateur, numéro de port de pont).
+    pub port: &'a dyn Fn(Ipv4Addr, u16) -> String,
+}
+
+impl Labels<'_> {
+    /// Titre et sous-titre de l'en-tête d'un équipement invisible.
+    fn group_title(&self, hint: GroupHint, parent: Option<Ipv4Addr>) -> (String, String) {
+        match (hint, parent) {
+            (GroupHint::SwitchPort(p), Some(ip)) => (self.unmanaged.into(), (self.port)(ip, p)),
+            (GroupHint::SwitchPort(p), None) => (self.unmanaged.into(), p.to_string()),
+            (GroupHint::Powerline, _) => (self.powerline_group.into(), String::new()),
+            (GroupHint::ExtraHop, _) => (self.extra_hop_group.into(), String::new()),
+        }
+    }
+}
+
+/// Lien de l'en-tête d'un équipement invisible vers ce qui le porte.
+fn hint_link(hint: GroupHint) -> LinkInfo {
+    match hint {
+        GroupHint::SwitchPort(_) => LinkInfo::new(LinkKind::Cable, Confidence::Medium, Clue::SnmpSharedPort),
+        GroupHint::Powerline => LinkInfo::new(LinkKind::Powerline, Confidence::Low, Clue::LatencyGroup),
+        GroupHint::ExtraHop => LinkInfo::new(LinkKind::Unknown, Confidence::Low, Clue::LatencyGroup),
+    }
 }
 
 /// Point du bord du cadre `n` dans la direction de `(tx, ty)` (centre à centre).
@@ -352,8 +381,10 @@ fn build(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy, upstre
             // pas à une colonne.
             let has_ip = |ip: Ipv4Addr| devices.iter().any(|d| d.ip == ip);
             let behind = |d: &Device| d.link_info.behind.filter(|ip| has_ip(*ip));
+            // Groupe sans point de passage visible (CPL sans IP, latence) : sous son en-tête.
+            let floating = |d: &Device| behind(d).is_none() && d.link_info.group.is_some();
             let pick = |f: &dyn Fn(&Device) -> bool| -> Vec<usize> {
-                others.iter().copied().filter(|i| behind(&devices[*i]).is_none() && f(&devices[*i])).collect()
+                others.iter().copied().filter(|i| behind(&devices[*i]).is_none() && !floating(&devices[*i]) && f(&devices[*i])).collect()
             };
             let is_gear = |d: &Device| matches!(d.kind, Kind::NetworkGear | Kind::Switch);
             let columns: Vec<(Option<&str>, LinkKind, Vec<usize>)> = vec![
@@ -363,6 +394,9 @@ fn build(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy, upstre
                 (Some(l.undetermined), LinkKind::Unknown, pick(&|d| d.link == Link::Undetermined && !is_gear(d))),
             ];
             let mut index_of = std::collections::HashMap::new();
+            if let Some(r) = router {
+                index_of.insert(devices[r].ip, top);
+            }
             for (header, group_kind, items) in columns.into_iter().filter(|(_, _, v)| !v.is_empty()) {
                 let parent = match header {
                     Some(h) => {
@@ -378,13 +412,63 @@ fn build(devices: &[Device], l: &Labels, kind: LayoutKind, by: ClusterBy, upstre
                     g.links.push((parent, idx, devices[i].link_info));
                 }
             }
+            // Groupes flottants : un en-tête par sorte, rattaché à la passerelle.
+            let mut floating_heads: HashMap<GroupHint, usize> = HashMap::new();
+            for &i in others.iter().filter(|i| floating(&devices[**i])) {
+                let Some(hint) = devices[i].link_info.group else { continue };
+                let head = *floating_heads.entry(hint).or_insert_with(|| {
+                    let (title, subtitle) = l.group_title(hint, None);
+                    let idx = g.push(Node { subtitle, ..blank(format!("grp:float:{hint:?}"), title, Role::Group) });
+                    g.links.push((top, idx, hint_link(hint)));
+                    idx
+                });
+                let idx = g.push(device_node(devices, i, l));
+                index_of.insert(devices[i].ip, idx);
+                g.links.push((head, idx, devices[i].link_info));
+            }
+            // Appareils « derrière » un autre : placés quand leur parent l'est déjà (un
+            // commutateur peut être derrière un autre), en plusieurs passes ; un parent jamais
+            // placé (boucle) laisse l'appareil sous la passerelle.
+            let mut members: HashMap<(Ipv4Addr, GroupHint), usize> = HashMap::new();
             for &i in &others {
-                if let Some(parent_ip) = behind(&devices[i]) {
-                    let idx = g.push(device_node(devices, i, l));
-                    // Le point de passage est lui-même dans une colonne (sinon : sous la passerelle).
-                    let parent = index_of.get(&parent_ip).copied().unwrap_or(top);
-                    g.links.push((parent, idx, devices[i].link_info));
+                if let (Some(p), Some(h)) = (behind(&devices[i]), devices[i].link_info.group) {
+                    *members.entry((p, h)).or_default() += 1;
                 }
+            }
+            let mut heads: HashMap<(Ipv4Addr, GroupHint), usize> = HashMap::new();
+            let mut pending: Vec<usize> = others.iter().copied().filter(|i| behind(&devices[*i]).is_some()).collect();
+            loop {
+                let before = pending.len();
+                let mut rest = vec![];
+                for i in pending {
+                    let parent_ip = behind(&devices[i]).unwrap_or(Ipv4Addr::UNSPECIFIED);
+                    match index_of.get(&parent_ip).copied() {
+                        Some(parent) => {
+                            let mut attach = parent;
+                            // Plusieurs appareils sur le même équipement invisible : un en-tête.
+                            if let Some(hint) = devices[i].link_info.group.filter(|h| members.get(&(parent_ip, *h)).copied().unwrap_or(0) >= 2) {
+                                attach = *heads.entry((parent_ip, hint)).or_insert_with(|| {
+                                    let (title, subtitle) = l.group_title(hint, Some(parent_ip));
+                                    let idx = g.push(Node { subtitle, ..blank(format!("grp:{parent_ip}:{hint:?}"), title, Role::Group) });
+                                    g.links.push((parent, idx, hint_link(hint)));
+                                    idx
+                                });
+                            }
+                            let idx = g.push(device_node(devices, i, l));
+                            index_of.insert(devices[i].ip, idx);
+                            g.links.push((attach, idx, devices[i].link_info));
+                        }
+                        None => rest.push(i),
+                    }
+                }
+                pending = rest;
+                if pending.is_empty() || pending.len() == before {
+                    break;
+                }
+            }
+            for i in pending {
+                let idx = g.push(device_node(devices, i, l));
+                g.links.push((top, idx, devices[i].link_info));
             }
         }
     }
@@ -586,7 +670,19 @@ mod tests {
     }
 
     fn labels() -> Labels<'static> {
-        Labels { internet: "Internet", network_gear: "Gear", wifi: "Wi-Fi", undetermined: "?", upstream: "Up", unknown_vendor: "-", kind: &|k| format!("{k:?}") }
+        Labels {
+            internet: "Internet",
+            network_gear: "Gear",
+            wifi: "Wi-Fi",
+            undetermined: "?",
+            upstream: "Up",
+            unknown_vendor: "-",
+            kind: &|k| format!("{k:?}"),
+            unmanaged: "Unmanaged",
+            powerline_group: "Behind powerline",
+            extra_hop_group: "Behind box",
+            port: &|ip, p| format!("{ip} port {p}"),
+        }
     }
 
     fn sample() -> Vec<Device> {
@@ -749,5 +845,38 @@ mod tests {
         let l = layout(&[], &labels(), LayoutKind::Tree, ClusterBy::Subnet, None);
         assert_eq!(l.nodes.len(), 1);
         assert!(l.width > 0.0 && l.height > 0.0);
+    }
+
+    #[test]
+    fn switch_ports_and_floating_groups_get_probable_headers() {
+        use crate::links::LinkInfo;
+        let mut devices = many(6);
+        let (sw, p1) = (devices[1].ip, devices[2].ip);
+        devices[1].kind = Kind::Switch;
+        // Commutateur 2 derrière le commutateur 1 (placé avant lui dans la liste : passes).
+        devices[3].kind = Kind::Switch;
+        let sw2 = devices[3].ip;
+        devices[3].link_info = LinkInfo { behind: Some(sw), ..LinkInfo::default() };
+        // Deux appareils sur le port 7 du commutateur 2 : en-tête « non administrable ».
+        for d in &mut devices[4..6] {
+            d.link_info = LinkInfo { behind: Some(sw2), group: Some(GroupHint::SwitchPort(7)), ..LinkInfo::default() };
+        }
+        // Un seul appareil sur un port : pas d'en-tête.
+        devices[2].link_info = LinkInfo { behind: Some(sw), group: Some(GroupHint::SwitchPort(3)), ..LinkInfo::default() };
+        // Groupe flottant derrière un CPL sans adresse.
+        devices[6].link_info = LinkInfo { group: Some(GroupHint::Powerline), ..LinkInfo::default() };
+        let l = layout(&devices, &labels(), LayoutKind::Tree, ClusterBy::Subnet, None);
+        let parent_title = |ip: Ipv4Addr| {
+            let idx = l.nodes.iter().position(|n| n.subtitle.starts_with(&format!("{ip} "))).unwrap();
+            let e = l.edges.iter().find(|e| e.to == idx).unwrap();
+            (l.nodes[e.from].title.clone(), l.nodes[e.from].subtitle.clone())
+        };
+        assert_eq!(parent_title(devices[4].ip), ("Unmanaged".to_string(), format!("{sw2} port 7")));
+        assert_eq!(parent_title(devices[5].ip).0, "Unmanaged");
+        assert!(parent_title(p1).1.starts_with(&sw.to_string()));
+        assert!(parent_title(sw2).1.starts_with(&sw.to_string()));
+        assert_eq!(parent_title(devices[6].ip).0, "Behind powerline");
+        assert_eq!(l.nodes.iter().filter(|n| n.title == "Unmanaged").count(), 1);
+        no_overlap_and_inside(&l);
     }
 }

@@ -28,15 +28,23 @@ Part of the **Rusty Suite**.
 
 Light and read-only: ICMP echoes, ARP / NDP tables and DNS-level lookups only. Optional
 settings: operating-system detection (TTL, mDNS / NetBIOS names; off by default) and
-topology deduction (latency, repeater / powerline hints, double NAT). Optional passive
-frame listening (LLDP, CDP, HomePlug AV, DHCP, mDNS, SSDP; off by default, listen-only) loads
-Npcap / libpcap at run time if installed; the app works without it.
+topology deduction (latency relative to the gateway, Wi-Fi power-save wake-up, repeater /
+powerline hints, groups behind a box without an IP address, double NAT). Optional passive
+frame listening (LLDP, CDP, EDP, MNDP, STP / RSTP / PVST+, HomePlug AV, DHCP, mDNS, SSDP,
+ARP; off by default, listen-only) loads Npcap / libpcap at run time if installed; the app
+works without it. Optional SNMP v2c reading of managed switches (read-only, off by
+default; the community is sent in clear text) gives the port each device is plugged into.
+
+A cross-analysis lists switches (and how they were identified), STP bridges and distance to
+the root, IP address conflicts and redundancy addresses (VRRP, HSRP, GLBP), one MAC for
+several IPs, one name on several cards (same machine), virtual machines.
 
 ## What cannot be known (and is shown as such)
 
-- **Unmanaged switches** have neither an IP nor a visible MAC address: they cannot be
-  detected. Devices behind them appear under « wired or Wi-Fi (undetermined) », linked
-  with dashed lines (*probable*).
+- **Unmanaged switches** have neither an IP nor a visible MAC address: they are never
+  seen directly. They are *suggested* (dashed « probable » header) when several devices
+  share one port of a managed switch (SNMP), when several STP bridges or direct neighbours
+  reach this computer, or when devices share the same extra latency.
 - Phones and tablets often use a **random MAC address** for privacy: their maker is then
   unknown; they are shown as probable Wi-Fi devices.
 - Every deduced type is marked as probable; only the gateway and this computer are certain.
@@ -64,6 +72,9 @@ raccordement probable, noms ; export en image, PDF, SVG ou rapport Markdown.
 - Schéma interactif (arbre, regroupements, radial, grille), icônes, liens typés avec
   niveau de confiance, page d'infos réseau (DNS, ARP, IPv6).
 - Registre IEEE intégré (plus de 58 000 blocs), noms DNS inverses.
-- Les switchs non administrables et les adresses MAC aléatoires ne sont pas détectables :
-  ils sont présentés comme tels, avec des liens « probables » en pointillés.
+- Commutateurs repérés par LLDP, CDP, EDP, MNDP, STP (même sans adresse IP) et, en option,
+  SNMP (port de chaque appareil). Un switch non administrable n'est jamais vu directement :
+  il est suggéré (en-tête « probable ») par un port partagé, plusieurs ponts STP ou une
+  même latence supplémentaire. Analyse croisée : conflits d'IP, VRRP / HSRP, même machine à
+  plusieurs cartes, machines virtuelles.
 - 7 langues, interface Rusty Suite, mise à jour vérifiée, **portable**.

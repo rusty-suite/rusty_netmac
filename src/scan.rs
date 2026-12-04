@@ -211,6 +211,8 @@ pub enum Progress {
     Tracing,
     /// Noms annoncés mDNS / NetBIOS (réglage activé).
     Identifying,
+    /// Lecture SNMP des commutateurs administrables (réglage activé).
+    Querying,
     /// Écoute passive de trames (réglage facultatif) : attente de la fin de la durée choisie.
     Listening,
     /// Terminé : l'état final reste affiché un court instant (charte, animations).
@@ -219,7 +221,7 @@ pub enum Progress {
 
 /// Étapes dans l'ordre, selon les réglages : (étape, clé de langue).
 /// Une seule source pour l'écran : la liste ne contient que ce qui sera réellement fait.
-pub fn stages(os_detect: bool, deduce: bool, capture: bool) -> Vec<(Progress, &'static str)> {
+pub fn stages(os_detect: bool, deduce: bool, capture: bool, snmp: bool) -> Vec<(Progress, &'static str)> {
     let mut v = vec![(Progress::Probed { done: 0, total: 0 }, "scan.step_arp"), (Progress::Naming, "scan.step_names")];
     if os_detect || deduce {
         v.push((Progress::Pinging, "scan.step_pings"));
@@ -229,6 +231,9 @@ pub fn stages(os_detect: bool, deduce: bool, capture: bool) -> Vec<(Progress, &'
     }
     if os_detect {
         v.push((Progress::Identifying, "scan.step_announced"));
+    }
+    if snmp {
+        v.push((Progress::Querying, "scan.step_snmp"));
     }
     if capture {
         v.push((Progress::Listening, "scan.step_listening"));
@@ -245,7 +250,8 @@ impl Progress {
             Progress::Pinging => 2,
             Progress::Tracing => 3,
             Progress::Identifying => 4,
-            Progress::Listening => 5,
+            Progress::Querying => 5,
+            Progress::Listening => 6,
             Progress::Finished => usize::MAX,
         }
     }
@@ -386,14 +392,14 @@ mod tests {
 
     #[test]
     fn stages_follow_the_settings_in_order() {
-        let keys = |o, d| stages(o, d, false).iter().map(|(_, k)| *k).collect::<Vec<_>>();
+        let keys = |o, d| stages(o, d, false, false).iter().map(|(_, k)| *k).collect::<Vec<_>>();
         assert_eq!(keys(false, false), ["scan.step_arp", "scan.step_names"]);
         assert_eq!(keys(false, true), ["scan.step_arp", "scan.step_names", "scan.step_pings", "scan.step_trace"]);
         assert_eq!(keys(true, true).len(), 5);
         // Les rangs augmentent le long de la liste complète.
-        let ranks: Vec<_> = stages(true, true, true).iter().map(|(p, _)| p.rank()).collect();
+        let ranks: Vec<_> = stages(true, true, true, true).iter().map(|(p, _)| p.rank()).collect();
         assert!(ranks.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(ranks.len(), 6);
-        assert!(Progress::Finished.rank() > ranks[5]);
+        assert_eq!(ranks.len(), 7);
+        assert!(Progress::Finished.rank() > ranks[6]);
     }
 }

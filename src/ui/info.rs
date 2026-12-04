@@ -1,8 +1,11 @@
 //! Informations réseau annexes : passerelle, serveurs DNS (internes ou non), table ARP
-//! avec noms (DNS inverse, mDNS, NetBIOS) et voisins IPv6.
+//! avec noms (DNS inverse, mDNS, NetBIOS), voisins IPv6, écoute passive et analyse croisée
+//! (commutateurs, conflits d'adresses, machines à plusieurs cartes…).
 
 use super::state_banners;
 use crate::app::App;
+use crate::correlate;
+use crate::job::ScanResult;
 use crate::netinfo::{self, DnsVerdict};
 use crate::passive;
 use rusty_ui::{self as ui_kit, tokens as tk, Text};
@@ -153,6 +156,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if let Some(outcome) = &result.capture {
             capture_section(ui, app, outcome);
         }
+        analysis_section(ui, app, result);
+    });
+}
+
+/// Commutateurs et analyse croisée : ce que les indices rapprochés disent du réseau.
+fn analysis_section(ui: &mut egui::Ui, app: &App, result: &ScanResult) {
+    let lang = &app.lang;
+    let findings = correlate::findings(result);
+    title(ui, lang.t("info.analysis"));
+    ui_kit::card(ui, |ui| {
+        let tf = |k: &str, v: &[(&str, &str)]| lang.tf(k, v);
+        let lines = findings.describe(&tf);
+        if lines.is_empty() {
+            ui.label(Text::Body.rich(lang.t("info.analysis_none")).color(tk::TEXT_SECONDARY));
+        }
+        for line in lines {
+            ui.label(Text::Body.rich(format!("• {line}")).color(tk::TEXT_PRIMARY));
+        }
+        // Ce qui manquerait pour en savoir plus.
+        if !app.settings.snmp {
+            ui.label(Text::Caption.rich(lang.t("info.snmp_hint")).color(tk::TEXT_MUTED));
+        }
+        if !app.settings.capture {
+            ui.label(Text::Caption.rich(lang.t("info.capture_hint")).color(tk::TEXT_MUTED));
+        }
     });
 }
 
@@ -176,7 +204,7 @@ fn capture_section(ui: &mut egui::Ui, app: &App, outcome: &passive::Outcome) {
             egui::Grid::new("info_capture_neighbors").num_columns(5).striped(true).spacing([tk::SPACE_4, tk::SPACE_2]).show(ui, |ui| {
                 header(ui, app, &["info.col_protocol", "devices.col_mac", "info.col_name", "info.col_port", "info.col_platform"]);
                 for n in &capture.neighbors {
-                    cell(ui, if n.protocol == passive::Protocol::Cdp { "CDP" } else { "LLDP" }, false);
+                    cell(ui, n.protocol.label(), false);
                     cell(ui, n.mac.to_string(), true);
                     cell(ui, n.label(), false);
                     cell(ui, n.port.clone().unwrap_or_default(), false);
