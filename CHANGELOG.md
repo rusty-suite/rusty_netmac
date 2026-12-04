@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- Compilation Linux de la version optimisée : une fonction réservée aux tests produisait un avertissement « code mort » dont l'affichage faisait planter le compilateur (rustc 1.94.1).
+
 ## [0.5.0] - 2026-12-04
 
 ### Ajouté
