@@ -38,8 +38,12 @@ pub struct Latency {
     pub min_ms: f32,
 }
 
+// Réservé aux tests : une fonction inutilisée hors des tests produisait un avertissement
+// « code mort » dont l'affichage faisait planter rustc 1.94.1 sous Linux (compilation
+// optimisée de la v0.5.0).
+#[cfg(test)]
 impl Latency {
-    /// Mesure régulière (sans pic au premier écho), pour les tests et les calculs relatifs.
+    /// Mesure régulière (sans pic au premier écho), pour les tests.
     pub fn steady(mean_ms: f32, jitter_ms: f32) -> Self {
         Self { mean_ms, jitter_ms, loss: 0.0, first_ms: mean_ms, min_ms: mean_ms }
     }
