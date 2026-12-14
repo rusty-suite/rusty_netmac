@@ -15,8 +15,8 @@ path = "src/main.rs"
 eframe = { version = "0.31", features = ["default"] }
 egui = "0.31"
 # Charte Rusty Suite : thème, composants, logo, langues, mise à jour (version épinglée)
-rusty_ui = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.14.0" }
-rusty_core = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.14.0" }
+rusty_ui = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.25.0" }
+rusty_core = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.25.0" }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -34,6 +34,10 @@ flate2 = "1"
 # Exports PNG et PDF du schéma, rendus depuis le SVG (même dessin partout)
 resvg = "0.44"
 svg2pdf = "0.12"
+
+# Windows : voisins, échos ICMP et bail DHCP par l'API IP Helper (aucun outil système lancé)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [build-dependencies]
 winresource = "0.1"
