@@ -8,6 +8,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.5.2] - 2026-12-14
+
+### Modifié
+- Windows : plus aucun outil système lancé (`arp`, `netsh`, `ping`, `tracert`, `net session`, PowerShell). Voisins IPv4/IPv6, échos ICMP, suivi de route et bail DHCP sont lus par l'API IP Helper ; ces lancements faisaient réagir les antivirus et leurs sorties changeaient avec la langue de Windows.
+- Droits administrateur : test et relance par le kit (jeton du processus, fenêtre UAC native).
+- Kit Rusty Suite v0.26.0.
+
 ## [0.5.1] - 2026-12-04
 
 ### Modifié

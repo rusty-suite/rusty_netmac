@@ -30,6 +30,8 @@ mod snmp;
 mod target;
 mod topology;
 mod ui;
+#[cfg(windows)]
+mod win_net;
 
 use rusty_core::{instance, journal, settings, update};
 

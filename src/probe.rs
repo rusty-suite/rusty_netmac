@@ -83,7 +83,9 @@ fn rtt_ms(line: &str) -> Option<f32> {
     }
 }
 
-/// Lit la sortie de `ping` (Windows ou Linux, dans toutes les langues).
+/// Lit la sortie de `ping` (Windows ou Linux, dans toutes les langues). Testé partout,
+/// utilisé sous Linux (Windows passe par l'API ICMP, voir `win_net`).
+#[cfg_attr(windows, allow(dead_code))]
 pub fn parse_ping(text: &str, sent: u32) -> PingResult {
     let mut out = PingResult { sent, ..Default::default() };
     for line in text.lines() {
@@ -99,16 +101,18 @@ pub fn parse_ping(text: &str, sent: u32) -> PingResult {
     out
 }
 
-/// Envoie `count` échos ICMP à `ip` avec la commande `ping` du système.
+/// Envoie `count` échos ICMP à `ip` : API ICMP sous Windows, commande `ping` sous Linux
+/// (sans droits root, seule voie pour un écho ICMP).
 pub fn ping(ip: Ipv4Addr, count: u32) -> PingResult {
-    let mut cmd = std::process::Command::new("ping");
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.args(["-n", &count.to_string(), "-w", &REPLY_TIMEOUT_MS.to_string()]).creation_flags(CREATE_NO_WINDOW);
-    }
+    return crate::win_net::ping(ip, count, REPLY_TIMEOUT_MS);
     #[cfg(not(windows))]
+    ping_command(ip, count)
+}
+
+#[cfg(not(windows))]
+fn ping_command(ip: Ipv4Addr, count: u32) -> PingResult {
+    let mut cmd = std::process::Command::new("ping");
     cmd.args(["-c", &count.to_string(), "-i", "0.2", "-W", &(REPLY_TIMEOUT_MS / 1000).max(1).to_string()]);
     cmd.arg(ip.to_string());
     match cmd.output() {
@@ -149,6 +153,8 @@ pub fn is_private_or_shared(ip: Ipv4Addr) -> bool {
 }
 
 /// Lit la sortie de `tracert` / `traceroute` : une entrée par saut, `None` si sans réponse.
+/// Testé partout, utilisé sous Linux.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn parse_trace(text: &str) -> Vec<Option<Ipv4Addr>> {
     text.lines()
         .filter_map(|line| {
@@ -170,20 +176,16 @@ pub fn upstream_router(hops: &[Option<Ipv4Addr>], gateway: Ipv4Addr) -> Option<I
 /// Suivi de route vers `TRACE_TARGET` (écho ICMP à durée de vie croissante, sans nom).
 pub fn trace() -> Vec<Option<Ipv4Addr>> {
     #[cfg(windows)]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut c = std::process::Command::new("tracert");
-        c.args(["-d", "-h", &TRACE_MAX_HOPS.to_string(), "-w", "600", TRACE_TARGET]).creation_flags(CREATE_NO_WINDOW);
-        c
-    };
+    {
+        let target: Ipv4Addr = TRACE_TARGET.parse().expect("adresse fixe valide");
+        crate::win_net::trace(target, TRACE_MAX_HOPS, 600)
+    }
     #[cfg(not(windows))]
-    let mut cmd = {
+    {
         let mut c = std::process::Command::new("traceroute");
         c.args(["-n", "-m", &TRACE_MAX_HOPS.to_string(), "-q", "1", "-w", "1", TRACE_TARGET]);
-        c
-    };
-    cmd.output().map(|o| parse_trace(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+        c.output().map(|o| parse_trace(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
