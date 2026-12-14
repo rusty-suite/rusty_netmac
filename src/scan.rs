@@ -148,20 +148,6 @@ pub fn local_nets() -> Vec<LocalNet> {
     nets
 }
 
-/// Lit la sortie de `arp -a` (Windows ; les en-têtes traduits sont ignorés).
-/// Testé sur toutes les plateformes, utilisé seulement sous Windows.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn parse_arp_windows(text: &str) -> Vec<(Ipv4Addr, Mac)> {
-    text.lines()
-        .filter_map(|l| {
-            let mut it = l.split_whitespace();
-            let ip: Ipv4Addr = it.next()?.parse().ok()?;
-            let mac = Mac::parse(it.next()?)?;
-            Some((ip, mac))
-        })
-        .collect()
-}
-
 /// Lit `/proc/net/arp` (Linux) : entrées complètes seulement (drapeau 0x2).
 /// Testé sur toutes les plateformes, utilisé seulement sous Linux.
 #[cfg_attr(windows, allow(dead_code))]
@@ -183,16 +169,7 @@ pub fn parse_proc_arp(text: &str) -> Vec<(Ipv4Addr, Mac)> {
 /// Table des voisins du système, sans les adresses de diffusion et de multidiffusion.
 pub fn neighbors() -> Vec<(Ipv4Addr, Mac)> {
     #[cfg(windows)]
-    let list = {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("arp")
-            .arg("-a")
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map(|o| parse_arp_windows(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default()
-    };
+    let list = crate::win_net::neighbors4();
     #[cfg(not(windows))]
     let list = std::fs::read_to_string("/proc/net/arp").map(|t| parse_proc_arp(&t)).unwrap_or_default();
     list.into_iter().filter(|(_, m)| !m.is_multicast() && !m.is_broadcast() && m.0 != [0; 6]).collect()
@@ -343,14 +320,6 @@ mod tests {
         if let Some(gw) = net.gateway {
             assert!(table.iter().any(|(ip, _)| *ip == gw), "passerelle absente de la table");
         }
-    }
-
-    #[test]
-    fn windows_arp_output_is_read_in_any_language() {
-        let text = "\nInterface : 192.168.1.20 --- 0xb\n  Adresse Internet      Adresse physique      Type\n  192.168.1.1           f4-ca-e5-11-22-33     dynamique\n  192.168.1.255         ff-ff-ff-ff-ff-ff     statique\n  224.0.0.22            01-00-5e-00-00-16     statique\n";
-        let list = parse_arp_windows(text);
-        assert_eq!(list.len(), 3);
-        assert_eq!(list[0], ("192.168.1.1".parse().unwrap(), Mac::parse("f4:ca:e5:11:22:33").unwrap()));
     }
 
     #[test]
